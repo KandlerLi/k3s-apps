@@ -1,0 +1,13 @@
+# LoadBalancer: the homeserver's Alloy pushes its journal to a plain IP:port (192.168.101.10:3100), like alertmanager-svc.
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-svc
+  namespace: monitoring
+spec:
+  ports:
+  - port: 3100
+    targetPort: 3100
+  selector:
+    app: loki
+  type: LoadBalancer
