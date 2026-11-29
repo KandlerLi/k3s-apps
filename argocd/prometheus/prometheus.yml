@@ -1,0 +1,146 @@
+# In-cluster Prometheus (ADR 0035). Same job names as the homeserver's (home-infra's prometheus.yml.j2): dashboards and rules filter on them.
+# Parallel phase: no alerting block yet, so rules evaluate (compare ALERTS) without notifying twice.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/alert_rules.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - 127.0.0.1:9090
+
+  # The homeserver's node-exporter (host metrics and backup-freshness textfile), on its k3s-network listener.
+  - job_name: node_exporter
+    static_configs:
+      - targets:
+          - 192.168.101.1:9100
+
+  - job_name: blocky
+    static_configs:
+      - targets:
+          - blocky-svc.apps.svc.cluster.local:4000
+
+  - job_name: blocky_postgres_exporter
+    static_configs:
+      - targets:
+          - blocky-svc.apps.svc.cluster.local:9187
+
+  # Its own job name: dashboards filter on it, since the metric names match node_exporter's.
+  - job_name: k3s_node_exporter
+    static_configs:
+      - targets:
+          - 192.168.101.10:9100
+        labels:
+          node: k3s-node-1
+      - targets:
+          - 192.168.101.11:9100
+        labels:
+          node: k3s-node-2
+      - targets:
+          - 192.168.101.12:9100
+        labels:
+          node: k3s-node-3
+
+  - job_name: k3s_kube_state_metrics
+    static_configs:
+      - targets:
+          - kube-state-metrics-svc.monitoring.svc.cluster.local:8080
+
+  - job_name: github_runner_exporter
+    static_configs:
+      - targets:
+          - 192.168.101.1:9097
+
+  # The projected token of ServiceAccount prometheus (k3s-bootstrap's rbac/prometheus.yaml): nodes/metrics only.
+  - job_name: k3s_kubelet_cadvisor
+    scheme: https
+    metrics_path: /metrics/cadvisor
+    authorization:
+      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    static_configs:
+      - targets:
+          - 192.168.101.10:10250
+        labels:
+          node: k3s-node-1
+      - targets:
+          - 192.168.101.11:10250
+        labels:
+          node: k3s-node-2
+      - targets:
+          - 192.168.101.12:10250
+        labels:
+          node: k3s-node-3
+    # Allowlist: kubelet's cAdvisor exports far more series than the dashboards use.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: >-
+          container_(cpu_usage_seconds_total|cpu_cfs_periods_total|cpu_cfs_throttled_periods_total|memory_working_set_bytes|spec_memory_limit_bytes|oom_events_total|network_receive_bytes_total|network_transmit_bytes_total|fs_reads_bytes_total|fs_writes_bytes_total)
+        action: keep
+
+  # blackbox's multi-target pattern: each target is a query param on /probe.
+  - job_name: blackbox_http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://nextcloud.jkandler.de/
+          - https://www.jkandler.de/
+          - http://jkandler.de/
+          - https://docs.jkandler.de/accounts/login/
+          - https://auth.jkandler.de/api/health
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter-svc.monitoring.svc.cluster.local:9115
+
+  # Targets behind Authelia forward-auth: 401 counts as reachable.
+  - job_name: blackbox_http_authenticated
+    metrics_path: /probe
+    params:
+      module: [http_2xx_or_401]
+    static_configs:
+      - targets:
+          - https://argo.jkandler.de/
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter-svc.monitoring.svc.cluster.local:9115
+
+  # Per-target module, carried as a label into the module param.
+  - job_name: blackbox_tcp
+    metrics_path: /probe
+    static_configs:
+      - targets:
+          - jkandler.de:25
+        labels:
+          module: smtp_starttls
+      - targets:
+          - stalwart.jkandler.de:465
+        labels:
+          module: smtps
+      - targets:
+          - stalwart.jkandler.de:993
+        labels:
+          module: imaps
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter-svc.monitoring.svc.cluster.local:9115

@@ -1,0 +1,106 @@
+# Metrics and alert rules (ADR 0035). Picks up ConfigMap changes by itself (--config.auto-reload); the cluster's Reloader ignores ConfigMaps.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  # Two Pods on one TSDB lock each other out.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      # Its token scrapes kubelet's /metrics/cadvisor (nodes/metrics only, k3s-bootstrap's rbac/prometheus.yaml).
+      serviceAccountName: prometheus
+      automountServiceAccountToken: true
+      containers:
+      - args:
+        - --config.file=/etc/prometheus/config/prometheus.yml
+        - --storage.tsdb.path=/prometheus
+        - --storage.tsdb.retention.time=30d
+        - --storage.tsdb.retention.size=4GB
+        - --config.auto-reload
+        - --config.auto-reload-interval=30s
+        - --web.listen-address=:9090
+        image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+        livenessProbe:
+          failureThreshold: 5
+          httpGet:
+            path: /-/healthy
+            port: 9090
+          periodSeconds: 30
+          timeoutSeconds: 5
+        name: prometheus
+        ports:
+        - containerPort: 9090
+          name: http
+        readinessProbe:
+          failureThreshold: 5
+          httpGet:
+            path: /-/ready
+            port: 9090
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: "1"
+            memory: 768Mi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsGroup: 65534
+          runAsNonRoot: true
+          runAsUser: 65534
+        # WAL replay after a restart can take minutes.
+        startupProbe:
+          failureThreshold: 60
+          httpGet:
+            path: /-/ready
+            port: 9090
+          periodSeconds: 10
+          timeoutSeconds: 5
+        volumeMounts:
+        - mountPath: /etc/prometheus/config
+          mountPropagation: None
+          name: config
+          readOnly: true
+        - mountPath: /etc/prometheus/rules
+          mountPropagation: None
+          name: rules
+          readOnly: true
+        - mountPath: /prometheus
+          mountPropagation: None
+          name: data
+      enableServiceLinks: true
+      securityContext:
+        fsGroup: 65534
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      shareProcessNamespace: false
+      volumes:
+      - configMap:
+          name: prometheus-config
+          optional: false
+        name: config
+      - configMap:
+          name: prometheus-rules
+          optional: false
+        name: rules
+      - name: data
+        persistentVolumeClaim:
+          claimName: prometheus-data

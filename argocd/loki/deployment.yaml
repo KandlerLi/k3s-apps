@@ -1,0 +1,88 @@
+# Logs: the homeserver's journal and every Pod's (ADR 0035). Config changes need a restart: kubectl -n monitoring rollout restart deploy/loki.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loki
+  # One writer per filesystem store.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: loki
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - -config.file=/etc/loki/loki.yml
+        image: grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7
+        livenessProbe:
+          failureThreshold: 5
+          httpGet:
+            path: /ready
+            port: 3100
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+        name: loki
+        ports:
+        - containerPort: 3100
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 3100
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: "1"
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 192Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsGroup: 10001
+          runAsNonRoot: true
+          runAsUser: 10001
+        volumeMounts:
+        - mountPath: /etc/loki
+          mountPropagation: None
+          name: config
+          readOnly: true
+        - mountPath: /loki
+          mountPropagation: None
+          name: data
+        - mountPath: /tmp
+          mountPropagation: None
+          name: tmp
+      enableServiceLinks: true
+      securityContext:
+        fsGroup: 10001
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      shareProcessNamespace: false
+      volumes:
+      - configMap:
+          name: loki-config
+          optional: false
+        name: config
+      - name: data
+        persistentVolumeClaim:
+          claimName: loki-data
+      - emptyDir: {}
+        name: tmp

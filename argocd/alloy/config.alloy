@@ -42,8 +42,13 @@ loki.source.kubernetes "pods" {
   forward_to = [loki.write.homeserver.receiver]
 }
 
+// Parallel phase (ADR 0035): every line goes to both Lokis until the switch.
 loki.write "homeserver" {
   endpoint {
     url = "http://192.168.101.1:3100/loki/api/v1/push"
+  }
+
+  endpoint {
+    url = "http://loki-svc.monitoring.svc.cluster.local:3100/loki/api/v1/push"
   }
 }
