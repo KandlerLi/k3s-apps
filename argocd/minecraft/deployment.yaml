@@ -56,7 +56,7 @@ spec:
           value: /data
         - name: DEST_DIR
           value: /backups
-        image: itzg/mc-backup:2026.11.1@sha256:d731fa58822525cc65a23fbd82f472be4fc74854ee313da36bb4872bdba722c7
+        image: itzg/mc-backup:2026.11.2@sha256:f8da37bc50d2f29451d0ad6a7b4decf541bba86493cba8336b203bb03cfc4aaa
         name: restore-backup
         resources:
           limits:
@@ -184,7 +184,7 @@ spec:
           value: /backups
         - name: TZ
           value: Europe/Berlin
-        image: itzg/mc-backup:2026.11.1@sha256:d731fa58822525cc65a23fbd82f472be4fc74854ee313da36bb4872bdba722c7
+        image: itzg/mc-backup:2026.11.2@sha256:f8da37bc50d2f29451d0ad6a7b4decf541bba86493cba8336b203bb03cfc4aaa
         name: backup
         resources:
           limits:

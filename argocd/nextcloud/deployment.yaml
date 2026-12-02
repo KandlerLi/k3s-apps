@@ -52,7 +52,7 @@ spec:
         - secretRef:
             name: nextcloud-env
             optional: false
-        image: nextcloud:35.0.3-apache@sha256:f22d1dd63844bd15bbf6c2019149653c3d1c775ba48b173b56c3c6ad5f386196
+        image: nextcloud:35.0.3-apache@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
         livenessProbe:
           failureThreshold: 5
           periodSeconds: 30
@@ -114,7 +114,7 @@ spec:
         - secretRef:
             name: nextcloud-env
             optional: false
-        image: nextcloud:35.0.3-apache@sha256:f22d1dd63844bd15bbf6c2019149653c3d1c775ba48b173b56c3c6ad5f386196
+        image: nextcloud:35.0.3-apache@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
         name: cron
         resources:
           limits:
@@ -161,7 +161,7 @@ spec:
             secretKeyRef:
               key: DATABASE_URL
               name: nextcloud-env
-        image: nextcloud:35.0.3-apache@sha256:f22d1dd63844bd15bbf6c2019149653c3d1c775ba48b173b56c3c6ad5f386196
+        image: nextcloud:35.0.3-apache@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
         name: notify-push
         ports:
         - containerPort: 7867

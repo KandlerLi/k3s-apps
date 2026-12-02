@@ -264,7 +264,7 @@ spec:
       - env:
         - name: RABBITMQ_NODENAME
           value: rabbit@localhost
-        image: rabbitmq:4-alpine@sha256:3dbd31cb9e4d45dac44de7b73cc45b848028494e98bcab71477386cbd4dc7f56
+        image: rabbitmq:4-alpine@sha256:f25fbfbdb2754040e334ec6d6290a72d789027fadf7ee1702fadc7695cc90c77
         name: rabbitmq
         resources:
           limits:
