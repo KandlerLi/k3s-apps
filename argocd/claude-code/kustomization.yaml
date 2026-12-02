@@ -1,0 +1,4 @@
+# Image source only so far; the workloads follow with ADR 0038's later steps.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: []

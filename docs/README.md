@@ -237,9 +237,10 @@ docs' "Argo CD"). This repo holds its side of the UI on
 `argocd/` the way Argo CD does (`kubectl kustomize`, `helm template` for
 the ingress chart). Trivy scans
 the manifests and images (`security-scan.yml`). `build-sankey-export.yml`
-builds and pushes sankey-export's image on the in-cluster runner, the
-only job that needs it; that runner has no cluster or AWS access any
-more. Nothing applies anything: Argo CD syncs `main`.
+and `build-claude-code.yml` build the own images on GitHub-hosted runners
+and push them to GHCR from `main`; `build-claude-code.yml` also builds and
+smoke-tests on pull requests, without pushing. Nothing applies anything:
+Argo CD syncs `main`.
 
 `blocky_postgres_password` is rotated by hand, yearly or on suspicion
 (`scripts/rotate-blocky-postgres-password.sh`, from the laptop with
@@ -268,8 +269,10 @@ and, once, the kubeconfig k3s generates (its `server:` is already
 scp -o ProxyJump=julian@192.168.178.100 ansible@192.168.101.10:/etc/rancher/k3s/k3s.yaml ~/.kube/k3s-node-1.yaml
 ```
 
-The own image's digest is pinned in its manifest (sankey-export,
-`:main@sha256:…`); Renovate proposes each new build's.
+Own images' digests are pinned in their manifests (sankey-export,
+`:main@sha256:…`); Renovate proposes each new build's. claude-code's
+CLI version is pinned in its Dockerfile, and a bump needs the refusal
+tests in `argocd/claude-code/README.md` before merging.
 The former Terraform state stays in the `jkandler-terraform-state`
 bucket under `k3s-apps/` as an archive.
 
