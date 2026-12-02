@@ -1,0 +1,63 @@
+name: Build claude-code image
+
+# Builds claude-code's image on a GitHub-hosted runner; pushes it to GHCR from main only.
+
+on:
+  pull_request:
+    paths:
+      - argocd/claude-code/Dockerfile
+      - argocd/claude-code/entrypoint.sh
+      - .github/workflows/build-claude-code.yml
+  push:
+    branches:
+      - main
+    # Source files only, like build-sankey-export.yml: a digest bump in the manifests must not rebuild.
+    paths:
+      - argocd/claude-code/Dockerfile
+      - argocd/claude-code/entrypoint.sh
+      - .github/workflows/build-claude-code.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    name: Build and push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build claude-code image
+        run: >-
+          docker build
+          -t ghcr.io/kandlerli/claude-code:${{ github.sha }}
+          -t ghcr.io/kandlerli/claude-code:main
+          argocd/claude-code
+
+      - name: Smoke test
+        run: |
+          docker run --rm ghcr.io/kandlerli/claude-code:${{ github.sha }}
+          docker run --rm ghcr.io/kandlerli/claude-code:${{ github.sha }} nextcloudcmd --version
+          if docker run --rm -e ANTHROPIC_API_KEY=x ghcr.io/kandlerli/claude-code:${{ github.sha }}; then
+            echo "::error::entrypoint started with ANTHROPIC_API_KEY set"; exit 1
+          fi
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        run: >-
+          echo "${{ secrets.GITHUB_TOKEN }}"
+          | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      # :main is what Renovate follows to propose the new digest once the workloads exist.
+      - name: Push claude-code image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push ghcr.io/kandlerli/claude-code:${{ github.sha }}
+          docker push ghcr.io/kandlerli/claude-code:main

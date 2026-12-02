@@ -2,8 +2,9 @@ misconfigurations:
   - id: DS-0026
     paths:
       - argocd/sankey-export/Dockerfile
+      - argocd/claude-code/Dockerfile
     statement: >-
-      HEALTHCHECK has no meaning for a run-once CronJob image; trivy has no
+      HEALTHCHECK has no meaning for these images: run-once CronJobs, and Kubernetes ignores it; trivy has no
       inline ignore for a check triggered by a missing instruction.
   - id: KSV-0011
     statement: Requests only, no CPU limits, like every workload here.
