@@ -27,6 +27,16 @@ Later logins need only the first command: `remote.sh` retries every minute. **Pa
 account settings. Reloader ignores ConfigMaps: after a change in `files/`,
 `kubectl -n claude-code rollout restart deployment claude-code-remote`.
 
+## Jobs
+
+`claude-code-weekly-review` (Sundays 19:00): syncs the vault, runs
+`claude -p` with the inference-only token and uploads one new note in
+`00-inbox/claude/`, the only directory its `guard.js` lets it write to.
+Nothing is uploaded unless the note was written. The prompt is
+`files/weekly-review.md`. **Run now:** `kubectl -n claude-code create job
+weekly-review-test --from=cronjob/claude-code-weekly-review`. **Pause:**
+`suspend: true` in Git. Logs: Loki, namespace `claude-code`.
+
 ## Before merging a CLI bump
 
 New CLI versions can bring new built-in tools, and the managed settings

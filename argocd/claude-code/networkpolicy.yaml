@@ -39,8 +39,10 @@ spec:
         matchLabels:
           app: nextcloud
   podSelector:
-    matchLabels:
-      app: claude-code-remote
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [claude-code-remote, claude-code-job]
   policyTypes:
   - Ingress
   - Egress
