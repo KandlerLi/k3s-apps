@@ -10,6 +10,7 @@ configMapGenerator:
   - name: claude-code-remote
     files:
       - files/CLAUDE.md
+      - files/guard.js
       - files/managed-settings.json
       - files/remote.sh
       - files/sync-exclude.lst
