@@ -1,9 +1,10 @@
 // PreToolUse hook: the tool and path boundary in every permission mode, since the app can switch modes (ADR 0038).
-// Unknown tools are refused. Any exit but 0 or 2 would let the call through, so managed-settings.json maps failures to 2.
+// argv[2] narrows writes to one directory (the jobs). Unknown tools are refused. Any exit but 0 or 2 would let the call through, so managed-settings.json maps failures to 2.
 const fs = require("fs");
 const path = require("path");
 
 const FILE_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
+const WRITE_DIR = process.argv[2] ?? "/vault";
 const OTHER_TOOLS = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Skill", "ToolSearch"];
 const PROTECTED = /(^|\/)(\.[^/]*|CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md)(\/|$)/i;
 
@@ -34,6 +35,7 @@ const target = real(given ?? "/vault");
 if (target !== "/vault" && !target.startsWith("/vault/")) refuse("only /vault is allowed");
 if (PROTECTED.test(target.slice("/vault".length))) refuse("protected path");
 if (writes && !target.endsWith(".md")) refuse("only .md files can be written");
+if (writes && !target.startsWith(`${WRITE_DIR}/`)) refuse(`only ${WRITE_DIR} can be written`);
 
 // Glob patterns can carry a path of their own.
 for (const p of [tool === "Glob" ? input.pattern : undefined, input.glob]) {
