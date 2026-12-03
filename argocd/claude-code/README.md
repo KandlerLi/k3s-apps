@@ -8,16 +8,21 @@ the Claude Code CLI (pinned) and `nextcloudcmd`. Built by
 
 `claude-code-remote` syncs `second-brain` into an `emptyDir` (`sync.sh`,
 both ways, every two minutes) and runs `claude remote-control` on it
-(`remote.sh`). The managed settings in `files/` are the tool boundary.
+(`remote.sh`). The managed settings and their hook `guard.js` in `files/`
+are the tool boundary: the app can switch the permission mode, and outside
+`dontAsk` the allow list no longer limits writes, so the hook does.
 
 **Log in** (once, then about every four weeks; the login is on the PVC):
 
 ```zsh
 kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude auth login
 kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude   # trust /vault, then /exit
+# First time only: answer the "Enable Remote Control" question, then Ctrl+C and restart the Pod.
+kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude remote-control --name second-brain
+kubectl -n claude-code rollout restart deployment claude-code-remote
 ```
 
-`remote.sh` retries every minute and picks the login up. **Pause:**
+Later logins need only the first command: `remote.sh` retries every minute. **Pause:**
 `replicas: 0` in Git. **Revoke:** log the session out in the claude.ai
 account settings. Reloader ignores ConfigMaps: after a change in `files/`,
 `kubectl -n claude-code rollout restart deployment claude-code-remote`.

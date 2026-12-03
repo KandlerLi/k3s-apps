@@ -163,6 +163,8 @@ spec:
           items:
           - key: CLAUDE.md
             path: CLAUDE.md
+          - key: guard.js
+            path: guard.js
           - key: managed-settings.json
             path: managed-settings.json
           name: claude-code-remote
