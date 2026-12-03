@@ -1,0 +1,195 @@
+# Remote Control on a synced copy of the second-brain vault, driven from the Claude app. See README.md and home-infra-docs ADR 0038.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: claude-code-remote
+  namespace: claude-code
+  annotations:
+    # netrc is a subPath mount, which never updates in a running Pod.
+    secret.reloader.stakater.com/reload: claude-code-nextcloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: claude-code-remote
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: claude-code-remote
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # nextcloudcmd sends no Host header of its own choosing, so the public name points at nextcloud-svc's pinned ClusterIP.
+      hostAliases:
+      - hostnames:
+        - nextcloud.jkandler.de
+        ip: 10.43.129.153
+      initContainers:
+      # The agent starts only on a complete copy.
+      - args:
+        - sh
+        - /etc/sync/sync.sh
+        - once
+        env:
+        - name: QT_QPA_PLATFORM
+          value: offscreen
+        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        name: initial-sync
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 20m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /vault
+          name: vault
+        - mountPath: /etc/sync
+          name: sync-config
+          readOnly: true
+        - mountPath: /home/node
+          name: sync-home
+        - mountPath: /home/node/.netrc
+          name: nextcloud
+          readOnly: true
+          subPath: netrc
+        - mountPath: /tmp
+          name: sync-tmp
+      containers:
+      - args:
+        - sh
+        - /etc/sync/sync.sh
+        - loop
+        env:
+        - name: QT_QPA_PLATFORM
+          value: offscreen
+        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        name: sync
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 20m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /vault
+          name: vault
+        - mountPath: /etc/sync
+          name: sync-config
+          readOnly: true
+        - mountPath: /home/node
+          name: sync-home
+        - mountPath: /home/node/.netrc
+          name: nextcloud
+          readOnly: true
+          subPath: netrc
+        - mountPath: /tmp
+          name: sync-tmp
+      - args:
+        - sh
+        - /etc/remote/remote.sh
+        env:
+        - name: CLAUDE_CONFIG_DIR
+          value: /config
+        # The account's connectors stay out; the managed settings deny them as well.
+        - name: ENABLE_CLAUDEAI_MCP_SERVERS
+          value: "false"
+        - name: TZ
+          value: Europe/Berlin
+        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        name: claude
+        resources:
+          limits:
+            memory: 2Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        # Remote Control expects a terminal.
+        stdin: true
+        tty: true
+        volumeMounts:
+        - mountPath: /vault
+          name: vault
+        - mountPath: /config
+          name: config
+        - mountPath: /etc/claude-code
+          name: managed
+          readOnly: true
+        - mountPath: /etc/remote
+          name: remote-script
+          readOnly: true
+        - mountPath: /home/node
+          name: claude-home
+        - mountPath: /tmp
+          name: claude-tmp
+        workingDir: /vault
+      securityContext:
+        fsGroup: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      volumes:
+      # Files and sync journal must only ever be lost together, so never a PVC.
+      - emptyDir:
+          sizeLimit: 5Gi
+        name: vault
+      - name: config
+        persistentVolumeClaim:
+          claimName: claude-code-remote
+      - configMap:
+          items:
+          - key: CLAUDE.md
+            path: CLAUDE.md
+          - key: managed-settings.json
+            path: managed-settings.json
+          name: claude-code-remote
+        name: managed
+      - configMap:
+          items:
+          - key: remote.sh
+            path: remote.sh
+          name: claude-code-remote
+        name: remote-script
+      - configMap:
+          items:
+          - key: sync-exclude.lst
+            path: sync-exclude.lst
+          - key: sync.sh
+            path: sync.sh
+          name: claude-code-remote
+        name: sync-config
+      - name: nextcloud
+        secret:
+          defaultMode: 0440
+          secretName: claude-code-nextcloud
+      - emptyDir: {}
+        name: sync-home
+      - emptyDir: {}
+        name: sync-tmp
+      - emptyDir: {}
+        name: claude-home
+      - emptyDir: {}
+        name: claude-tmp
