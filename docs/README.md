@@ -20,6 +20,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `files/style.css`, pulled from the live homeserver, not fabricated).
   Serves `home.jkandler.de` in production. Deployed by Argo CD: see
   "Argo CD" below. Its route is in `argocd/ingress/values.yaml`.
+- `argocd/claude-code/` -- Claude Code Remote Control on a synced copy of
+  the `second-brain` vault, in its own namespace `claude-code` (ADR 0038);
+  login, renewal and refusal tests are in its `README.md`.
 - `argocd/headlamp/` -- Headlamp, the read-only cluster UI serving
   `k8s.jkandler.de` behind Authelia, deployed by Argo CD (see "Argo CD"). Runs with
   `-unsafe-use-service-account-token`, so every visitor past Authelia
