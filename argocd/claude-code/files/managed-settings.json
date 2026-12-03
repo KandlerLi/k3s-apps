@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read(//vault/**)",
+      "Edit(//vault/**/*.md)"
+    ],
+    "deny": [
+      "Read(//config/**)",
+      "Read(//home/**)",
+      "Read(//proc/**)",
+      "Read(//run/**)",
+      "Edit(//config/**)",
+      "Edit(//home/**)",
+      "Edit(//vault/**/.obsidian/**)",
+      "Edit(//vault/**/.claude/**)",
+      "Edit(//vault/**/.claudian/**)",
+      "Edit(//vault/**/.trash/**)",
+      "Edit(//vault/**/CLAUDE.md)",
+      "Edit(//vault/**/CLAUDE.local.md)",
+      "Edit(//vault/**/AGENTS.md)",
+      "Edit(//vault/.sync_*)",
+      "Bash",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "mcp__claude-code-remote",
+      "mcp__claude_ai_Claude_Docs",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "DesignSync",
+      "SendUserFile",
+      "CronCreate",
+      "CronDelete",
+      "RemoteTrigger",
+      "ScheduleWakeup",
+      "SendMessage",
+      "SendToProject",
+      "SendToProjectContext",
+      "PushNotification",
+      "EnterWorktree",
+      "ExitWorktree"
+    ]
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true
+}

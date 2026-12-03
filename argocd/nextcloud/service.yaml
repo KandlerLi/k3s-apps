@@ -4,6 +4,8 @@ metadata:
   name: nextcloud-svc
   namespace: apps
 spec:
+  # Pinned: claude-code's hostAliases point nextcloud.jkandler.de at this IP.
+  clusterIP: 10.43.129.153
   ports:
   - name: http
     port: 80

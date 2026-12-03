@@ -1,0 +1,15 @@
+# The Claude login and config only, replaceable by a new login. The vault copy is an emptyDir on purpose (ADR 0038).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: claude-code-remote
+  namespace: claude-code
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: local-path

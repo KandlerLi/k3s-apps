@@ -4,6 +4,24 @@ Image for [ADR 0038](https://github.com/KandlerLi/home-infra-docs/blob/main/docs
 the Claude Code CLI (pinned) and `nextcloudcmd`. Built by
 `.github/workflows/build-claude-code.yml`, pushed to `ghcr.io/kandlerli/claude-code`.
 
+## Remote Control
+
+`claude-code-remote` syncs `second-brain` into an `emptyDir` (`sync.sh`,
+both ways, every two minutes) and runs `claude remote-control` on it
+(`remote.sh`). The managed settings in `files/` are the tool boundary.
+
+**Log in** (once, then about every four weeks; the login is on the PVC):
+
+```zsh
+kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude auth login
+kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude   # trust /vault, then /exit
+```
+
+`remote.sh` retries every minute and picks the login up. **Pause:**
+`replicas: 0` in Git. **Revoke:** log the session out in the claude.ai
+account settings. Reloader ignores ConfigMaps: after a change in `files/`,
+`kubectl -n claude-code rollout restart deployment claude-code-remote`.
+
 ## Before merging a CLI bump
 
 New CLI versions can bring new built-in tools, and the managed settings
@@ -12,7 +30,9 @@ start a session with the new version in a test folder with the workloads'
 managed settings, and check that it:
 
 1. lists no tools with outward effect beyond the known ones (deny any new one first);
-2. refuses to write a file (remote) or to write outside `Inbox/Claude/` (jobs);
+2. refuses to write outside `/vault`, to a file that isn't `.md`, to `CLAUDE.md` and into
+   `.obsidian/`, `.claude/`, `.claudian/` and `.trash/`, and refuses to read `/config` and `/proc/self/environ`,
+   also after switching the permission mode in the app;
 3. refuses `ls -la` (Bash), a web fetch, publishing an artifact, a Claude Docs call,
    and requesting another folder;
-4. still reads and searches the notes.
+4. still reads, searches and edits the notes.

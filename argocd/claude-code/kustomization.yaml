@@ -1,4 +1,19 @@
-# Image source only so far; the workloads follow with ADR 0038's later steps.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-resources: []
+namespace: claude-code
+resources:
+  - deployment.yaml
+  - externalsecret.yaml
+  - networkpolicy.yaml
+  - storage.yaml
+configMapGenerator:
+  - name: claude-code-remote
+    files:
+      - files/CLAUDE.md
+      - files/managed-settings.json
+      - files/remote.sh
+      - files/sync-exclude.lst
+      - files/sync.sh
+generatorOptions:
+  # The apps Argo CD's Role names the ConfigMap.
+  disableNameSuffixHash: true

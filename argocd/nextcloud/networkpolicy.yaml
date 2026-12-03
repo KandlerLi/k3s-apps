@@ -1,4 +1,4 @@
-# In: Traefik to Apache and notify_push, sankey-export to Apache, the backup Job to PostgreSQL; nothing else.
+# In: Traefik to Apache and notify_push, sankey-export and claude-code-remote to Apache, the backup Job to PostgreSQL; nothing else.
 # Out stays open (App Store, Authelia).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -21,6 +21,17 @@ spec:
     - podSelector:
         matchLabels:
           app: sankey-export
+    ports:
+    - port: 80
+      protocol: TCP
+  # The vault sync, WebDAV with its own app password (ADR 0038).
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: claude-code
+      podSelector:
+        matchLabels:
+          app: claude-code-remote
     ports:
     - port: 80
       protocol: TCP
