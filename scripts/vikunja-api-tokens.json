@@ -1,0 +1,31 @@
+{
+  "laptop": {
+    "description": "Claude Code on Julian's laptop: mirrors the tracker into Vikunja (labels, Kanban buckets). Stored in pass.",
+    "title": "claude-laptop",
+    "permissions": {
+      "mcp": ["access"],
+      "projects": ["read_all", "read_one", "views_buckets", "views_buckets_tasks_update"],
+      "tasks": ["create", "read_all", "read_one", "update"],
+      "labels": ["create", "read_all", "read_one"],
+      "tasks_labels": ["create", "read_all", "update_bulk"]
+    }
+  },
+  "remote": {
+    "description": "Remote Control Deployment (ADR 0038): writes tasks from the phone. Secrets Manager key vikunja_token_remote.",
+    "title": "claude-remote",
+    "permissions": {
+      "mcp": ["access"],
+      "projects": ["read_all", "read_one"],
+      "tasks": ["create", "read_all", "read_one", "update"]
+    }
+  },
+  "jobs": {
+    "description": "Scheduled jobs (ADR 0038): read only. Secrets Manager key vikunja_token_jobs.",
+    "title": "claude-jobs",
+    "permissions": {
+      "mcp": ["access"],
+      "projects": ["read_all", "read_one"],
+      "tasks": ["read_all", "read_one"]
+    }
+  }
+}

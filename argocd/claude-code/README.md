@@ -31,13 +31,12 @@ account settings. Reloader ignores ConfigMaps: after a change in `files/`,
 
 Claude reaches Julian's tasks through Vikunja's own MCP server
 (`files/managed-mcp.json`, in-cluster). Each workload gets its own API token
-from `k3s-apps/claude-code` (`vikunja_token_remote`, `vikunja_token_jobs`),
-made in Vikunja under Settings, API tokens, with no delete scope:
-
-| Token | Scopes | Expiry |
-| --- | --- | --- |
-| remote | `mcp`: access; `tasks`: read_all, read_one, create, update; `projects`: read_all, read_one | 90 days |
-| jobs | `mcp`: access; `tasks`: read_all, read_one; `projects`: read_all, read_one | 90 days |
+from `k3s-apps/claude-code` (`vikunja_token_remote`, `vikunja_token_jobs`).
+Their scopes, and those of the laptop's token, are in
+[`scripts/vikunja-api-tokens.json`](../../scripts/vikunja-api-tokens.json),
+never with a delete scope. `scripts/rotate-vikunja-api-token.sh remote jobs`
+replaces them with fresh 90-day tokens. It asks for Julian's browser session
+token, because Vikunja's token endpoints refuse API tokens.
 
 `guard.js` refuses any tool with "delete" in its name as a second layer.
 
