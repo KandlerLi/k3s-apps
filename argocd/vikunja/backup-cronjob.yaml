@@ -76,9 +76,9 @@ spec:
                 - ALL
               privileged: false
               readOnlyRootFilesystem: true
-              runAsGroup: 979
+              runAsGroup: 974
               runAsNonRoot: true
-              runAsUser: 984
+              runAsUser: 974
             volumeMounts:
             - mountPath: /vikunja-data
               mountPropagation: None
