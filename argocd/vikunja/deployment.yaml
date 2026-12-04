@@ -1,0 +1,86 @@
+# Vikunja (ADR 0039): the task list, login only through Authelia. Config: externalsecret.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vikunja
+  namespace: apps
+  annotations:
+    # Reloader (k3s-bootstrap) restarts the Pod when the config Secret changes.
+    secret.reloader.stakater.com/reload: vikunja-config
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vikunja
+  # Two Pods on one SQLite file corrupt it.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: vikunja
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - image: vikunja/vikunja:2.8.0@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3456
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        name: vikunja
+        ports:
+        - containerPort: 3456
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3456
+          timeoutSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 20m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+        volumeMounts:
+        - mountPath: /db
+          name: data
+        - mountPath: /etc/vikunja
+          name: config
+          readOnly: true
+        - mountPath: /tmp
+          name: tmp
+      enableServiceLinks: false
+      # In-cluster path to Authelia via ingress-svc's ClusterIP, pinned in argocd/ingress/templates/service.yaml.
+      hostAliases:
+      - hostnames:
+        - auth.jkandler.de
+        ip: 10.43.153.200
+      securityContext:
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: vikunja-data
+      - name: config
+        secret:
+          defaultMode: 0440
+          secretName: vikunja-config
+      - emptyDir:
+          sizeLimit: 64Mi
+        name: tmp

@@ -55,11 +55,12 @@ misconfigurations:
       - argocd/claude-code/deployment.yaml
       - argocd/eurooffice/deployment.yaml
       - argocd/vaultwarden/deployment.yaml
+      - argocd/vikunja/deployment.yaml
     statement: >-
       hostAliases pins a public name to Traefik's ClusterIP in-cluster
       (Vaultwarden: auth.jkandler.de for SSO; Euro-Office: nextcloud.jkandler.de
       for documents and callbacks), so neither needs internet egress.
-      claude-code pins nextcloud.jkandler.de to nextcloud-svc for the vault sync.
+      Vikunja pins auth.jkandler.de for its OIDC login. claude-code pins nextcloud.jkandler.de to nextcloud-svc for the vault sync.
   - id: KSV-01010
     paths:
       - argocd/ingress/templates/configmaps.yaml
