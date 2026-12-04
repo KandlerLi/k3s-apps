@@ -1,4 +1,4 @@
-# Only Traefik gets in; out, only cluster DNS and Traefik for Authelia (no avatars, mail or webhooks).
+# Only Traefik and Claude Code's Pods (MCP) get in; out, only cluster DNS and Traefik for Authelia (no avatars, mail or webhooks).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -30,6 +30,19 @@ spec:
     - podSelector:
         matchLabels:
           app: ingress
+    ports:
+    - port: 3456
+      protocol: TCP
+  # Claude Code's tasks access through Vikunja's own MCP server (ADR 0038, Vikunja amendment).
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: claude-code
+      podSelector:
+        matchExpressions:
+        - key: app
+          operator: In
+          values: [claude-code-remote, claude-code-job]
     ports:
     - port: 3456
       protocol: TCP

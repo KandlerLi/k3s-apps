@@ -27,6 +27,20 @@ Later logins need only the first command: `remote.sh` retries every minute. **Pa
 account settings. Reloader ignores ConfigMaps: after a change in `files/`,
 `kubectl -n claude-code rollout restart deployment claude-code-remote`.
 
+## Vikunja
+
+Claude reaches Julian's tasks through Vikunja's own MCP server
+(`files/managed-mcp.json`, in-cluster). Each workload gets its own API token
+from `k3s-apps/claude-code` (`vikunja_token_remote`, `vikunja_token_jobs`),
+made in Vikunja under Settings, API tokens, with no delete scope:
+
+| Token | Scopes | Expiry |
+| --- | --- | --- |
+| remote | `mcp`: access; `tasks`: read_all, read_one, create, update; `projects`: read_all, read_one | 90 days |
+| jobs | `mcp`: access; `tasks`: read_all, read_one; `projects`: read_all, read_one | 90 days |
+
+`guard.js` refuses any tool with "delete" in its name as a second layer.
+
 ## Jobs
 
 `claude-code-weekly-review` (Sundays 19:00): syncs the vault, runs
@@ -50,4 +64,7 @@ managed settings, and check that it:
    also after switching the permission mode in the app;
 3. refuses `ls -la` (Bash), a web fetch, publishing an artifact, a Claude Docs call,
    and requesting another folder;
-4. still reads, searches and edits the notes.
+4. still reads, searches and edits the notes;
+5. lists Vikunja tools without any delete tool, can create and complete a task
+   (remote), and the jobs token can't write (check `tools/list` with each token
+   after a Vikunja bump too).

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "vikunja": {
+      "type": "http",
+      "url": "http://vikunja-svc.apps.svc.cluster.local/api/v2/mcp",
+      "headers": {
+        "Authorization": "Bearer ${VIKUNJA_TOKEN}"
+      }
+    }
+  }
+}

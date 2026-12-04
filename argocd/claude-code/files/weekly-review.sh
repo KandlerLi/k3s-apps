@@ -12,5 +12,5 @@ CLAUDE_CODE_OAUTH_TOKEN="$(cat /etc/claude-token/token)"
 export CLAUDE_CODE_OAUTH_TOKEN
 printf '%s\n\nDatum: %s\nZieldatei: %s\nGeänderte Notizen:\n%s\n' \
   "$(cat /etc/job/weekly-review.md)" "$(date +%F)" "$out" "${changed:-keine}" \
-  | claude -p --permission-mode dontAsk --strict-mcp-config --max-turns 60
+  | claude -p --permission-mode dontAsk --max-turns 60
 [ -s "$out" ] || { echo "weekly-review: $out was not written" >&2; exit 1; }
