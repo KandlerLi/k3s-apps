@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 
 const FILE_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
+// Vikunja's own MCP server; its token decides what is offered. Delete tools are refused here too.
+const VIKUNJA = /^mcp__vikunja__/;
 const WRITE_DIR = process.argv[2] ?? "/vault";
 const OTHER_TOOLS = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Skill", "ToolSearch"];
 const PROTECTED = /(^|\/)(\.[^/]*|CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md)(\/|$)/i;
@@ -26,6 +28,10 @@ function real(p) {
 
 const { tool_name: tool, tool_input: input = {} } = JSON.parse(fs.readFileSync(0, "utf8"));
 if (OTHER_TOOLS.includes(tool)) process.exit(0);
+if (VIKUNJA.test(tool)) {
+  if (/delete/i.test(tool)) refuse(`tool ${tool} is not allowed`);
+  process.exit(0);
+}
 if (!FILE_TOOLS.includes(tool)) refuse(`tool ${tool} is not allowed`);
 
 const writes = tool === "Edit" || tool === "Write";

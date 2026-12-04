@@ -5,7 +5,8 @@
     "disableBypassPermissionsMode": "disable",
     "allow": [
       "Read(//vault/**)",
-      "Edit(//vault/00-inbox/claude/*.md)"
+      "Edit(//vault/00-inbox/claude/*.md)",
+      "mcp__vikunja"
     ],
     "deny": [
       "Read(//etc/claude-token/**)",
@@ -62,5 +63,11 @@
         ]
       }
     ]
-  }
+  },
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    {
+      "serverName": "vikunja"
+    }
+  ]
 }

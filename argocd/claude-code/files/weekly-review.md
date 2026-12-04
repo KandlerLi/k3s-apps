@@ -12,7 +12,10 @@ Schreib genau eine neue Datei, deren Pfad unten steht. Ändere keine andere Date
 Nach Themen, je Punkt ein Satz mit Link auf die Notiz ([[notiz-name]]).
 
 ## Offen
-Offene Aufgaben und Fragen aus diesen Notizen, das Wichtigste zuerst.
+Zuerst aus Vikunja (die `vikunja`-Werkzeuge, nur lesen): überfällige Aufgaben und
+solche, die in den nächsten sieben Tagen fällig sind, mit Datum. Dann offene
+Aufgaben und Fragen aus den Notizen, die noch nicht in Vikunja stehen. Das
+Wichtigste zuerst.
 
 ## Vorschläge
 Höchstens drei, nur wenn sie sich aus den Notizen ergeben.

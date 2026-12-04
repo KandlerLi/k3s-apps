@@ -12,6 +12,7 @@ configMapGenerator:
     files:
       - files/CLAUDE.md
       - files/guard.js
+      - files/managed-mcp.json
       - files/managed-settings.json
       - files/remote.sh
       - files/sync-exclude.lst
@@ -19,6 +20,7 @@ configMapGenerator:
   - name: claude-code-weekly-review
     files:
       - files/guard.js
+      - files/managed-mcp.json
       - managed-settings.json=files/managed-settings-weekly-review.json
       - files/weekly-review.md
       - files/weekly-review.sh

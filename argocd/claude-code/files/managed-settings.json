@@ -5,7 +5,8 @@
     "disableBypassPermissionsMode": "disable",
     "allow": [
       "Read(//vault/**)",
-      "Edit(//vault/**/*.md)"
+      "Edit(//vault/**/*.md)",
+      "mcp__vikunja"
     ],
     "deny": [
       "Read(//config/**)",
@@ -61,5 +62,11 @@
         ]
       }
     ]
-  }
+  },
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    {
+      "serverName": "vikunja"
+    }
+  ]
 }
