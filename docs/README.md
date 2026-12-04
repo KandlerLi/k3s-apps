@@ -69,7 +69,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `type = "LoadBalancer"` Service (k3s's bundled ServiceLB binds it
   directly to `192.168.101.10:9093`) rather than a ClusterIP +
   Ingress, since this isn't a browser-facing app and needs a plain
-  `IP:port` target. Alertmanager itself keeps reaching the ntfy relay,
+  `IP:port` target (ClusterIP since 2026-12-04: with the host
+  Prometheus gone, only in-cluster clients remain). Alertmanager itself keeps reaching the ntfy relay,
   which stays on the homeserver, over the additive
   `monitoring_ntfy_relay_k3s_bind_address` listener `home-infra`'s
   `monitoring` role now exposes. No PVC (confirmed with Julian first,
