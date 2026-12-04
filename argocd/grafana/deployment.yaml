@@ -1,4 +1,4 @@
-# Prometheus stays on the homeserver (192.168.101.1); no PVC, everything is provisioned. Secrets: externalsecret.yaml.
+# Reads prometheus-svc and loki-svc (ADR 0035); no PVC, everything is provisioned. Secrets: externalsecret.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

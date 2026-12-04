@@ -138,13 +138,21 @@ in `k3s-bootstrap`'s `argocd.tf`.
   design: that repo's README, "Runner design".
 - `argocd/alloy/` -- Grafana Alloy tailing every Pod's logs through the
   Kubernetes API (`loki.source.kubernetes`, no hostPath) and pushing them
-  to Loki on the homeserver (`192.168.101.1:3100`, `home-infra`'s
-  `monitoring` role, which also ships the host journal there). Labels
+  to `loki-svc` (the host's own Alloy ships the journal there too). Labels
   `job="k3s-pods"`, `namespace`, `pod`, `container`, `node`, `app`. Its
   ServiceAccount and read-only RBAC (Pods, `pods/log`) live in
   `k3s-bootstrap`. Reloader ignores ConfigMaps, so a `config.alloy`
   change needs `kubectl -n monitoring rollout restart deployment alloy`.
   Grafana has Loki as a datasource (`argocd/grafana/externalsecret.yaml`).
+- `argocd/prometheus/`, `argocd/loki/`, `argocd/blackbox-exporter/` --
+  the metrics, log and probe stack that used to run on the homeserver
+  (ADR 0035, switched 2026-12). Prometheus scrapes the host's exporters on
+  `192.168.101.1` and sends alerts to `alertmanager-svc`; its rules are
+  `argocd/prometheus/alert_rules.yml`. Loki's ruler evaluates the
+  Minecraft login rules (`argocd/loki/minecraft.yml`, ADR 0036). Both keep
+  their data on Retain PVs from `k3s-bootstrap`; Prometheus reloads its
+  ConfigMaps itself, Loki needs `kubectl -n monitoring rollout restart
+  deployment loki`.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and

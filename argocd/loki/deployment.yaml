@@ -63,6 +63,10 @@ spec:
           mountPropagation: None
           name: config
           readOnly: true
+        - mountPath: /etc/loki-rules/fake
+          mountPropagation: None
+          name: rules
+          readOnly: true
         - mountPath: /loki
           mountPropagation: None
           name: data
@@ -81,6 +85,10 @@ spec:
           name: loki-config
           optional: false
         name: config
+      - configMap:
+          name: loki-rules
+          optional: false
+        name: rules
       - name: data
         persistentVolumeClaim:
           claimName: loki-data
