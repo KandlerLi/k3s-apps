@@ -23,6 +23,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
 - `argocd/claude-code/` -- Claude Code Remote Control on a synced copy of
   the `second-brain` vault, in its own namespace `claude-code` (ADR 0038);
   login, renewal and refusal tests are in its `README.md`.
+- `argocd/vikunja/` -- Vikunja, the task list on `tasks.jkandler.de` (ADR 0039),
+  SQLite with a nightly snapshot; its API is public, login only through Authelia.
 - `argocd/headlamp/` -- Headlamp, the read-only cluster UI serving
   `k8s.jkandler.de` behind Authelia, deployed by Argo CD (see "Argo CD"). Runs with
   `-unsafe-use-service-account-token`, so every visitor past Authelia
