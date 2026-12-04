@@ -1,3 +1,4 @@
+# In-cluster only: k3s' Prometheus scrapes it by name (ADR 0035).
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,4 +10,4 @@ spec:
     targetPort: 8080
   selector:
     app: kube-state-metrics
-  type: LoadBalancer
+  type: ClusterIP

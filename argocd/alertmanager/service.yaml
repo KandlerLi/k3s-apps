@@ -1,4 +1,4 @@
-# LoadBalancer: Prometheus needs a plain IP:port (192.168.101.10:9093), not Host routing.
+# In-cluster only: Prometheus and Loki's ruler reach it by name since the host Prometheus is gone (ADR 0035).
 apiVersion: v1
 kind: Service
 metadata:
@@ -10,4 +10,4 @@ spec:
     targetPort: 9093
   selector:
     app: alertmanager
-  type: LoadBalancer
+  type: ClusterIP
