@@ -1,4 +1,4 @@
-# Ships Pod logs to the homeserver's Loki (home-infra's monitoring role); its RBAC lives in k3s-bootstrap.
+# Ships Pod logs to loki-svc (ADR 0035); its RBAC lives in k3s-bootstrap.
 # Reloader ignores ConfigMaps: after a config.alloy change, kubectl -n monitoring rollout restart deployment alloy.
 apiVersion: apps/v1
 kind: Deployment

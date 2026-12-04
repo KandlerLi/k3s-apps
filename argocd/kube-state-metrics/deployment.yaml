@@ -1,4 +1,4 @@
-# kube-state-metrics for the homeserver's Prometheus; its RBAC lives in k3s-bootstrap.
+# kube-state-metrics for prometheus-svc; its RBAC lives in k3s-bootstrap.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
