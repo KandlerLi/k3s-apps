@@ -29,7 +29,9 @@ function real(p) {
 const { tool_name: tool, tool_input: input = {} } = JSON.parse(fs.readFileSync(0, "utf8"));
 if (OTHER_TOOLS.includes(tool)) process.exit(0);
 if (VIKUNJA.test(tool)) {
-  if (/delete/i.test(tool)) refuse(`tool ${tool} is not allowed`);
+  // do_action carries the real action in its arguments.
+  const action = tool === "mcp__vikunja__do_action" ? String(input.action ?? "") : tool;
+  if (/delete/i.test(action)) refuse(`${action} is not allowed`);
   process.exit(0);
 }
 if (!FILE_TOOLS.includes(tool)) refuse(`tool ${tool} is not allowed`);
