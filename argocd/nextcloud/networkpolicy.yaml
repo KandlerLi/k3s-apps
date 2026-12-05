@@ -1,4 +1,4 @@
-# In: Traefik to Apache and notify_push, sankey-export and Claude Code to Apache, the backup Job to PostgreSQL; nothing else.
+# In: Traefik to Apache and notify_push, Claude Code to Apache, the backup Job to PostgreSQL; nothing else.
 # Out stays open (App Store, Authelia).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -15,14 +15,6 @@ spec:
     - port: 80
       protocol: TCP
     - port: 7867
-      protocol: TCP
-  # WebDAV with its own app password (ADR 0015), in-cluster instead of through Traefik.
-  - from:
-    - podSelector:
-        matchLabels:
-          app: sankey-export
-    ports:
-    - port: 80
       protocol: TCP
   # The vault sync, WebDAV with its own app password (ADR 0038).
   - from:

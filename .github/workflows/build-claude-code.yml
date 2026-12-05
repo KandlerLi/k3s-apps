@@ -11,7 +11,7 @@ on:
   push:
     branches:
       - main
-    # Source files only, like build-sankey-export.yml: a digest bump in the manifests must not rebuild.
+    # Source files only: a digest bump in the manifests must not rebuild.
     paths:
       - argocd/claude-code/Dockerfile
       - argocd/claude-code/entrypoint.sh
