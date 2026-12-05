@@ -285,8 +285,10 @@ and, once, the kubeconfig k3s generates (its `server:` is already
 scp -o ProxyJump=julian@192.168.178.100 ansible@192.168.101.10:/etc/rancher/k3s/k3s.yaml ~/.kube/k3s-node-1.yaml
 ```
 
-Own images' digests are pinned in their manifests (claude-code, tickbook,
-`:main@sha256:…`); Renovate proposes each new build's. claude-code's
+Own images are digest-pinned in their manifests. claude-code follows
+`:main@sha256:…`, so Renovate proposes each new build; tickbook is pinned
+to its release (`:1.0.1@sha256:…`), so Renovate proposes each new release
+and a merge to tickbook's `main` alone deploys nothing. claude-code's
 CLI version is pinned in its Dockerfile, and a bump needs the refusal
 tests in `argocd/claude-code/README.md` before merging.
 The former Terraform state stays in the `jkandler-terraform-state`
