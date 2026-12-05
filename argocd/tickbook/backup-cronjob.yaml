@@ -61,7 +61,7 @@ spec:
                       os.remove(old)
 
               print(f"tickbook backup written: {out_path}")
-            image: ghcr.io/kandlerli/tickbook:main@sha256:2792d5ca83e9ab16273eb39916a349c19d9f2d2e0cfc74beff0bb2d482c3934e
+            image: ghcr.io/kandlerli/tickbook:main@sha256:449a14ff34b1da3eaf9e49a5c2944b5b7c135d7d7dc0a46355f402eae3aad810
             name: tickbook-backup
             resources:
               limits:
