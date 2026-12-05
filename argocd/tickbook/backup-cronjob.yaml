@@ -1,0 +1,110 @@
+# Online SQLite snapshot to the red HDD, the destination from home-infra's tickbook_backup role.
+# tickbook's own image, for its Python; it runs as the app's ids and mounts the data read-write, as WAL readers write the -shm file.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tickbook-backup
+  namespace: apps
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 0
+      completions: 1
+      manualSelector: false
+      parallelism: 1
+      template:
+        metadata:
+          labels:
+            app: tickbook-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - command:
+            - python3
+            - -c
+            - |
+              import glob
+              import gzip
+              import os
+              import shutil
+              import sqlite3
+              import time
+
+              SRC = "/tickbook-data/tickbook.db"
+              DEST_DIR = "/backup"
+              RETENTION_DAYS = 14
+              TMP_DEST = "/tmp/db.sqlite3"
+
+              date = time.strftime("%Y%m%d-%H%M%S")
+
+              source_conn = sqlite3.connect(SRC)
+              dest_conn = sqlite3.connect(TMP_DEST)
+              with dest_conn:
+                  source_conn.backup(dest_conn)
+              source_conn.close()
+              result = dest_conn.execute("PRAGMA integrity_check").fetchone()[0]
+              dest_conn.close()
+              if result != "ok":
+                  raise SystemExit(f"snapshot failed integrity_check: {result}")
+
+              out_path = os.path.join(DEST_DIR, f"tickbook-db-{date}.sqlite3.gz")
+              with open(TMP_DEST, "rb") as f_in, gzip.open(out_path, "wb") as f_out:
+                  shutil.copyfileobj(f_in, f_out)
+              os.remove(TMP_DEST)
+
+              cutoff = time.time() - RETENTION_DAYS * 86400
+              for old in glob.glob(os.path.join(DEST_DIR, "tickbook-db-*.sqlite3.gz")):
+                  if os.path.getmtime(old) < cutoff:
+                      os.remove(old)
+
+              print(f"tickbook backup written: {out_path}")
+            image: ghcr.io/kandlerli/tickbook:main@sha256:5240d204bb32074d82be8e2fbd43eabee2995e2389ec4ca24a091000b23e8690
+            name: tickbook-backup
+            resources:
+              limits:
+                cpu: 250m
+                memory: 128Mi
+              requests:
+                cpu: 10m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              privileged: false
+              readOnlyRootFilesystem: true
+              runAsGroup: 973
+              runAsNonRoot: true
+              runAsUser: 973
+            volumeMounts:
+            - mountPath: /tickbook-data
+              mountPropagation: None
+              name: tickbook-data
+            - mountPath: /backup
+              mountPropagation: None
+              name: tickbook-backup
+            - mountPath: /tmp
+              mountPropagation: None
+              name: tmp
+          enableServiceLinks: true
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          shareProcessNamespace: false
+          volumes:
+          - name: tickbook-data
+            persistentVolumeClaim:
+              claimName: tickbook-data
+          - name: tickbook-backup
+            persistentVolumeClaim:
+              claimName: tickbook-backup
+          - emptyDir: {}
+            name: tmp
+  schedule: 45 4 * * *
+  startingDeadlineSeconds: 300

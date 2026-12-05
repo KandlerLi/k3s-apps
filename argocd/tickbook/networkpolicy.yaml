@@ -1,0 +1,21 @@
+# tickbook trusts the Remote-User header, so only Traefik (which sets it from Authelia) gets in; it needs nothing outside.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tickbook
+  namespace: apps
+spec:
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: ingress
+    ports:
+    - port: 8080
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: tickbook
+  policyTypes:
+  - Ingress
+  - Egress
