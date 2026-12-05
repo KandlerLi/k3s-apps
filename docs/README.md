@@ -25,6 +25,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   login, renewal and refusal tests are in its `README.md`.
 - `argocd/vikunja/` -- Vikunja, the task list on `tasks.jkandler.de` (ADR 0039),
   SQLite with a nightly snapshot; its API is public, login only through Authelia.
+- `argocd/tickbook/` -- tickbook, the household book on `tickbook.jkandler.de`
+  ([KandlerLi/tickbook](https://github.com/KandlerLi/tickbook)), SQLite with a
+  nightly snapshot; Authelia forward-auth on the whole host names the user.
 - `argocd/headlamp/` -- Headlamp, the read-only cluster UI serving
   `k8s.jkandler.de` behind Authelia, deployed by Argo CD (see "Argo CD"). Runs with
   `-unsafe-use-service-account-token`, so every visitor past Authelia

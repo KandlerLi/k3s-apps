@@ -55,7 +55,7 @@ groups:
     expr: |-
       max by (backup) (backup_last_success_timestamp_seconds)
       or max by (backup) (label_replace(
-        kube_cronjob_status_last_successful_time{cronjob=~"authelia-backup|nextcloud-backup|paperless-export|stalwart-backup|vaultwarden-backup|vikunja-backup"},
+        kube_cronjob_status_last_successful_time{cronjob=~"authelia-backup|nextcloud-backup|paperless-export|stalwart-backup|tickbook-backup|vaultwarden-backup|vikunja-backup"},
         "backup", "$1", "cronjob", "(.+)"))
   - alert: BackupStale
     expr: time() - backup:last_success_timestamp_seconds > 26 * 3600
@@ -74,6 +74,7 @@ groups:
       or absent(backup:last_success_timestamp_seconds{backup="nextcloud-backup"})
       or absent(backup:last_success_timestamp_seconds{backup="paperless-export"})
       or absent(backup:last_success_timestamp_seconds{backup="stalwart-backup"})
+      or absent(backup:last_success_timestamp_seconds{backup="tickbook-backup"})
       or absent(backup:last_success_timestamp_seconds{backup="vaultwarden-backup"})
       or absent(backup:last_success_timestamp_seconds{backup="vikunja-backup"})
     for: 30m
