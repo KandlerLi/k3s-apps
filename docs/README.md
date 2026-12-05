@@ -27,7 +27,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   SQLite with a nightly snapshot; its API is public, login only through Authelia.
 - `argocd/tickbook/` -- tickbook, the household book on `tickbook.jkandler.de`
   ([KandlerLi/tickbook](https://github.com/KandlerLi/tickbook)), SQLite with a
-  nightly snapshot; Authelia forward-auth on the whole host names the user.
+  nightly snapshot; Authelia forward-auth names the user on every path but
+  `/mcp`, its MCP server for AI clients, which takes only tickbook's scoped
+  API tokens (route `tickbook-mcp`, ADR 0040).
 - `argocd/headlamp/` -- Headlamp, the read-only cluster UI serving
   `k8s.jkandler.de` behind Authelia, deployed by Argo CD (see "Argo CD"). Runs with
   `-unsafe-use-service-account-token`, so every visitor past Authelia

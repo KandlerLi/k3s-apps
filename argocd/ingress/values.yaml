@@ -147,11 +147,22 @@ routes:
       average: 120
       burst: 240
     max_body_bytes: 1048576
-  # tickbook, the household book: it trusts Authelia's Remote-User header, so forward-auth covers the whole host.
+  # tickbook, the household book: it trusts Authelia's Remote-User header, so forward-auth covers the host but /mcp.
   tickbook:
     rule: Host(`tickbook.jkandler.de`)
+    priority: 10
     url: http://tickbook-svc:80
     forward_auth: true
+    rate_limit:
+      average: 120
+      burst: 240
+    max_body_bytes: 1048576
+  # MCP clients can't pass forward-auth: tickbook's scoped API tokens only, Remote-User ignored (reviewed exception, ADR 0040).
+  tickbook-mcp:
+    rule: Host(`tickbook.jkandler.de`) && Path(`/mcp`)
+    priority: 20
+    url: http://tickbook-svc:80
+    forward_auth: false
     rate_limit:
       average: 120
       burst: 240
