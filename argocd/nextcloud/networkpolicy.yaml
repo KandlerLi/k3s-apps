@@ -1,4 +1,4 @@
-# In: Traefik to Apache and notify_push, sankey-export and claude-code-remote to Apache, the backup Job to PostgreSQL; nothing else.
+# In: Traefik to Apache and notify_push, sankey-export and Claude Code to Apache, the backup Job to PostgreSQL; nothing else.
 # Out stays open (App Store, Authelia).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -30,8 +30,10 @@ spec:
         matchLabels:
           kubernetes.io/metadata.name: claude-code
       podSelector:
-        matchLabels:
-          app: claude-code-remote
+        matchExpressions:
+        - key: app
+          operator: In
+          values: [claude-code-remote, claude-code-job]
     ports:
     - port: 80
       protocol: TCP

@@ -1,4 +1,4 @@
-# Same settings as the homeserver's Loki (home-infra's loki.yml.j2), minus the ruler until the switch (ADR 0035).
+# Logs and log-based alerts (ADR 0035), the settings of the former host Loki.
 auth_enabled: false
 
 server:
@@ -17,7 +17,8 @@ common:
   storage:
     filesystem:
       chunks_directory: /loki/chunks
-      rules_directory: /loki/rules
+      # Per tenant: the loki-rules ConfigMap is mounted at fake/ (no auth).
+      rules_directory: /etc/loki-rules
 
 schema_config:
   configs:
@@ -33,6 +34,11 @@ limits_config:
   retention_period: 720h
   reject_old_samples: true
   reject_old_samples_max_age: 168h
+
+ruler:
+  alertmanager_url: http://alertmanager-svc.monitoring.svc.cluster.local:9093
+  rule_path: /loki/rules-temp
+  enable_api: false
 
 compactor:
   working_directory: /loki/compactor

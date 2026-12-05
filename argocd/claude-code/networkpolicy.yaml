@@ -1,4 +1,4 @@
-# In: nothing. Out: DNS, HTTPS to the internet (Anthropic) and Nextcloud's Apache, never the LAN or the rest of the cluster.
+# In: nothing. Out: DNS, HTTPS to the internet (Anthropic), Nextcloud's Apache and Vikunja, never the LAN or the rest of the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -38,9 +38,22 @@ spec:
       podSelector:
         matchLabels:
           app: nextcloud
+  # Vikunja's own MCP server (ADR 0038, Vikunja amendment).
+  - ports:
+    - port: 3456
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: apps
+      podSelector:
+        matchLabels:
+          app: vikunja
   podSelector:
-    matchLabels:
-      app: claude-code-remote
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [claude-code-remote, claude-code-job]
   policyTypes:
   - Ingress
   - Egress

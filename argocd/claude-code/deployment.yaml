@@ -6,7 +6,7 @@ metadata:
   namespace: claude-code
   annotations:
     # netrc is a subPath mount, which never updates in a running Pod.
-    secret.reloader.stakater.com/reload: claude-code-nextcloud
+    secret.reloader.stakater.com/reload: claude-code-nextcloud,claude-code-vikunja
 spec:
   replicas: 1
   selector:
@@ -108,6 +108,12 @@ spec:
         # The account's connectors stay out; the managed settings deny them as well.
         - name: ENABLE_CLAUDEAI_MCP_SERVERS
           value: "false"
+        - name: VIKUNJA_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: remote
+              name: claude-code-vikunja
+              optional: true
         - name: TZ
           value: Europe/Berlin
         image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
@@ -163,6 +169,10 @@ spec:
           items:
           - key: CLAUDE.md
             path: CLAUDE.md
+          - key: guard.js
+            path: guard.js
+          - key: managed-mcp.json
+            path: managed-mcp.json
           - key: managed-settings.json
             path: managed-settings.json
           name: claude-code-remote

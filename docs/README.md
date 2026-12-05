@@ -20,6 +20,14 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `files/style.css`, pulled from the live homeserver, not fabricated).
   Serves `home.jkandler.de` in production. Deployed by Argo CD: see
   "Argo CD" below. Its route is in `argocd/ingress/values.yaml`.
+- `argocd/claude-code/` -- Claude Code Remote Control on a synced copy of
+  the `second-brain` vault, in its own namespace `claude-code` (ADR 0038);
+  login, renewal and refusal tests are in its `README.md`.
+- `argocd/vikunja/` -- Vikunja, the task list on `tasks.jkandler.de` (ADR 0039),
+  SQLite with a nightly snapshot; its API is public, login only through Authelia.
+- `argocd/tickbook/` -- tickbook, the household book on `tickbook.jkandler.de`
+  ([KandlerLi/tickbook](https://github.com/KandlerLi/tickbook)), SQLite with a
+  nightly snapshot; Authelia forward-auth on the whole host names the user.
 - `argocd/headlamp/` -- Headlamp, the read-only cluster UI serving
   `k8s.jkandler.de` behind Authelia, deployed by Argo CD (see "Argo CD"). Runs with
   `-unsafe-use-service-account-token`, so every visitor past Authelia
@@ -64,7 +72,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `type = "LoadBalancer"` Service (k3s's bundled ServiceLB binds it
   directly to `192.168.101.10:9093`) rather than a ClusterIP +
   Ingress, since this isn't a browser-facing app and needs a plain
-  `IP:port` target. Alertmanager itself keeps reaching the ntfy relay,
+  `IP:port` target (ClusterIP since 2026-12-04: with the host
+  Prometheus gone, only in-cluster clients remain). Alertmanager itself keeps reaching the ntfy relay,
   which stays on the homeserver, over the additive
   `monitoring_ntfy_relay_k3s_bind_address` listener `home-infra`'s
   `monitoring` role now exposes. No PVC (confirmed with Julian first,
@@ -133,13 +142,21 @@ in `k3s-bootstrap`'s `argocd.tf`.
   design: that repo's README, "Runner design".
 - `argocd/alloy/` -- Grafana Alloy tailing every Pod's logs through the
   Kubernetes API (`loki.source.kubernetes`, no hostPath) and pushing them
-  to Loki on the homeserver (`192.168.101.1:3100`, `home-infra`'s
-  `monitoring` role, which also ships the host journal there). Labels
+  to `loki-svc` (the host's own Alloy ships the journal there too). Labels
   `job="k3s-pods"`, `namespace`, `pod`, `container`, `node`, `app`. Its
   ServiceAccount and read-only RBAC (Pods, `pods/log`) live in
   `k3s-bootstrap`. Reloader ignores ConfigMaps, so a `config.alloy`
   change needs `kubectl -n monitoring rollout restart deployment alloy`.
   Grafana has Loki as a datasource (`argocd/grafana/externalsecret.yaml`).
+- `argocd/prometheus/`, `argocd/loki/`, `argocd/blackbox-exporter/` --
+  the metrics, log and probe stack that used to run on the homeserver
+  (ADR 0035, switched 2026-12). Prometheus scrapes the host's exporters on
+  `192.168.101.1` and sends alerts to `alertmanager-svc`; its rules are
+  `argocd/prometheus/alert_rules.yml`. Loki's ruler evaluates the
+  Minecraft login rules (`argocd/loki/minecraft.yml`, ADR 0036). Both keep
+  their data on Retain PVs from `k3s-bootstrap`; Prometheus reloads its
+  ConfigMaps itself, Loki needs `kubectl -n monitoring rollout restart
+  deployment loki`.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and

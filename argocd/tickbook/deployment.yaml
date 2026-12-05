@@ -1,0 +1,75 @@
+# tickbook, the household book: one book per user, named by Authelia's Remote-User header (forward-auth on the whole host).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tickbook
+  namespace: apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tickbook
+  # Two Pods on one SQLite file corrupt it.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: tickbook
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - env:
+        - name: TICKBOOK_DEFAULT_LOCALE
+          value: de
+        image: ghcr.io/kandlerli/tickbook:main@sha256:550c79a88a60498d7e26d8f6bb2dd4a458913140298f4be577e63fd0d5ff0030
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        name: tickbook
+        ports:
+        - containerPort: 8080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          timeoutSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        # home-infra's tickbook-backup ids, not the image's 10020: the backup CronJob must be able to open the WAL database.
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 973
+          runAsNonRoot: true
+          runAsUser: 973
+        volumeMounts:
+        - mountPath: /data
+          name: data
+        - mountPath: /tmp
+          name: tmp
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 973
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: tickbook-data
+      - emptyDir:
+          sizeLimit: 64Mi
+        name: tmp

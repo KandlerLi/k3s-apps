@@ -1,4 +1,4 @@
-// Every Pod's logs, tailed through the API (no hostPath), pushed to the homeserver's Loki.
+// Every Pod's logs, tailed through the API (no hostPath), pushed to loki-svc (ADR 0035).
 discovery.kubernetes "pods" {
   role = "pod"
 }
@@ -39,15 +39,10 @@ discovery.relabel "pods" {
 
 loki.source.kubernetes "pods" {
   targets    = discovery.relabel.pods.output
-  forward_to = [loki.write.homeserver.receiver]
+  forward_to = [loki.write.loki.receiver]
 }
 
-// Parallel phase (ADR 0035): every line goes to both Lokis until the switch.
-loki.write "homeserver" {
-  endpoint {
-    url = "http://192.168.101.1:3100/loki/api/v1/push"
-  }
-
+loki.write "loki" {
   endpoint {
     url = "http://loki-svc.monitoring.svc.cluster.local:3100/loki/api/v1/push"
   }

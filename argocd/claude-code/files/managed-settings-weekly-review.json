@@ -1,0 +1,73 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableAutoMode": "disable",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read(//vault/**)",
+      "Edit(//vault/00-inbox/claude/*.md)",
+      "mcp__vikunja"
+    ],
+    "deny": [
+      "Read(//etc/claude-token/**)",
+      "Read(//config/**)",
+      "Read(//home/**)",
+      "Read(//proc/**)",
+      "Read(//run/**)",
+      "Edit(//config/**)",
+      "Edit(//home/**)",
+      "Edit(//vault/**/.obsidian/**)",
+      "Edit(//vault/**/.claude/**)",
+      "Edit(//vault/**/.claudian/**)",
+      "Edit(//vault/**/.trash/**)",
+      "Edit(//vault/**/CLAUDE.md)",
+      "Edit(//vault/**/CLAUDE.local.md)",
+      "Edit(//vault/**/AGENTS.md)",
+      "Edit(//vault/.sync_*)",
+      "Bash",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "mcp__claude-code-remote",
+      "mcp__claude_ai_Claude_Docs",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "DesignSync",
+      "SendUserFile",
+      "CronCreate",
+      "CronDelete",
+      "RemoteTrigger",
+      "ScheduleWakeup",
+      "SendMessage",
+      "SendToProject",
+      "SendToProjectContext",
+      "PushNotification",
+      "EnterWorktree",
+      "ExitWorktree"
+    ]
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /etc/claude-code/guard.js /vault/00-inbox/claude || exit 2",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    {
+      "serverName": "vikunja"
+    }
+  ]
+}

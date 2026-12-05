@@ -1,0 +1,207 @@
+# Weekly review of the vault into 00-inbox/claude/: sync down, claude -p, sync up; a failed step stops the rest (ADR 0038).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: claude-code-weekly-review
+  namespace: claude-code
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: claude-code-job
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # As in deployment.yaml.
+          hostAliases:
+          - hostnames:
+            - nextcloud.jkandler.de
+            ip: 10.43.129.153
+          initContainers:
+          - args:
+            - sh
+            - /etc/sync/sync.sh
+            - once
+            env:
+            - name: QT_QPA_PLATFORM
+              value: offscreen
+            image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+            name: sync-down
+            resources:
+              limits:
+                memory: 512Mi
+              requests:
+                cpu: 20m
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /vault
+              name: vault
+            - mountPath: /etc/sync
+              name: sync-config
+              readOnly: true
+            - mountPath: /home/node
+              name: sync-home
+            - mountPath: /home/node/.netrc
+              name: nextcloud
+              readOnly: true
+              subPath: netrc
+            - mountPath: /tmp
+              name: sync-tmp
+          - args:
+            - sh
+            - /etc/job/weekly-review.sh
+            env:
+            - name: CLAUDE_CONFIG_DIR
+              value: /config
+            - name: ENABLE_CLAUDEAI_MCP_SERVERS
+              value: "false"
+            - name: VIKUNJA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: jobs
+                  name: claude-code-vikunja
+                  optional: true
+            - name: TZ
+              value: Europe/Berlin
+            image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+            name: claude
+            resources:
+              limits:
+                memory: 1Gi
+              requests:
+                cpu: 50m
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /vault
+              name: vault
+            - mountPath: /config
+              name: config
+            - mountPath: /etc/claude-code
+              name: managed
+              readOnly: true
+            - mountPath: /etc/job
+              name: job
+              readOnly: true
+            - mountPath: /etc/claude-token
+              name: token
+              readOnly: true
+            - mountPath: /home/node
+              name: claude-home
+            - mountPath: /tmp
+              name: claude-tmp
+            workingDir: /vault
+          containers:
+          - args:
+            - sh
+            - /etc/sync/sync.sh
+            - once
+            env:
+            - name: QT_QPA_PLATFORM
+              value: offscreen
+            image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+            name: sync-up
+            resources:
+              limits:
+                memory: 512Mi
+              requests:
+                cpu: 20m
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /vault
+              name: vault
+            - mountPath: /etc/sync
+              name: sync-config
+              readOnly: true
+            - mountPath: /home/node
+              name: sync-home
+            - mountPath: /home/node/.netrc
+              name: nextcloud
+              readOnly: true
+              subPath: netrc
+            - mountPath: /tmp
+              name: sync-tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          # Files and sync journal must only ever be lost together, so never a PVC.
+          - emptyDir:
+              sizeLimit: 5Gi
+            name: vault
+          - configMap:
+              items:
+              - key: guard.js
+                path: guard.js
+              - key: managed-mcp.json
+                path: managed-mcp.json
+              - key: managed-settings.json
+                path: managed-settings.json
+              name: claude-code-weekly-review
+            name: managed
+          - configMap:
+              items:
+              - key: weekly-review.md
+                path: weekly-review.md
+              - key: weekly-review.sh
+                path: weekly-review.sh
+              name: claude-code-weekly-review
+            name: job
+          - configMap:
+              items:
+              - key: sync-exclude.lst
+                path: sync-exclude.lst
+              - key: sync.sh
+                path: sync.sh
+              name: claude-code-remote
+            name: sync-config
+          - name: nextcloud
+            secret:
+              defaultMode: 0440
+              secretName: claude-code-nextcloud
+          - name: token
+            secret:
+              defaultMode: 0440
+              secretName: claude-code-oauth-token
+          - emptyDir: {}
+            name: config
+          - emptyDir: {}
+            name: sync-home
+          - emptyDir: {}
+            name: sync-tmp
+          - emptyDir: {}
+            name: claude-home
+          - emptyDir: {}
+            name: claude-tmp
+  schedule: '0 19 * * 0'
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  timeZone: Europe/Berlin

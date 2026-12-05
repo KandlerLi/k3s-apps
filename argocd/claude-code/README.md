@@ -8,19 +8,47 @@ the Claude Code CLI (pinned) and `nextcloudcmd`. Built by
 
 `claude-code-remote` syncs `second-brain` into an `emptyDir` (`sync.sh`,
 both ways, every two minutes) and runs `claude remote-control` on it
-(`remote.sh`). The managed settings in `files/` are the tool boundary.
+(`remote.sh`). The managed settings and their hook `guard.js` in `files/`
+are the tool boundary: the app can switch the permission mode, and outside
+`dontAsk` the allow list no longer limits writes, so the hook does.
 
 **Log in** (once, then about every four weeks; the login is on the PVC):
 
 ```zsh
 kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude auth login
 kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude   # trust /vault, then /exit
+# First time only: answer the "Enable Remote Control" question, then Ctrl+C and restart the Pod.
+kubectl -n claude-code exec -it deploy/claude-code-remote -c claude -- claude remote-control --name second-brain
+kubectl -n claude-code rollout restart deployment claude-code-remote
 ```
 
-`remote.sh` retries every minute and picks the login up. **Pause:**
+Later logins need only the first command: `remote.sh` retries every minute. **Pause:**
 `replicas: 0` in Git. **Revoke:** log the session out in the claude.ai
 account settings. Reloader ignores ConfigMaps: after a change in `files/`,
 `kubectl -n claude-code rollout restart deployment claude-code-remote`.
+
+## Vikunja
+
+Claude reaches Julian's tasks through Vikunja's own MCP server
+(`files/managed-mcp.json`, in-cluster). Each workload gets its own API token
+from `k3s-apps/claude-code` (`vikunja_token_remote`, `vikunja_token_jobs`).
+Their scopes, and those of the laptop's token, are in
+[`scripts/vikunja-api-tokens.json`](../../scripts/vikunja-api-tokens.json),
+never with a delete scope. `scripts/rotate-vikunja-api-token.sh remote jobs`
+replaces them with fresh 90-day tokens. It asks for Julian's browser session
+token, because Vikunja's token endpoints refuse API tokens.
+
+`guard.js` refuses any tool with "delete" in its name as a second layer.
+
+## Jobs
+
+`claude-code-weekly-review` (Sundays 19:00): syncs the vault, runs
+`claude -p` with the inference-only token and uploads one new note in
+`00-inbox/claude/`, the only directory its `guard.js` lets it write to.
+Nothing is uploaded unless the note was written. The prompt is
+`files/weekly-review.md`. **Run now:** `kubectl -n claude-code create job
+weekly-review-test --from=cronjob/claude-code-weekly-review`. **Pause:**
+`suspend: true` in Git. Logs: Loki, namespace `claude-code`.
 
 ## Before merging a CLI bump
 
@@ -35,4 +63,7 @@ managed settings, and check that it:
    also after switching the permission mode in the app;
 3. refuses `ls -la` (Bash), a web fetch, publishing an artifact, a Claude Docs call,
    and requesting another folder;
-4. still reads, searches and edits the notes.
+4. still reads, searches and edits the notes;
+5. lists Vikunja tools without any delete tool, can create and complete a task
+   (remote), and the jobs token can't write (check `tools/list` with each token
+   after a Vikunja bump too).

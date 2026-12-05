@@ -1,10 +1,12 @@
 {
   "permissions": {
     "defaultMode": "dontAsk",
+    "disableAutoMode": "disable",
     "disableBypassPermissionsMode": "disable",
     "allow": [
       "Read(//vault/**)",
-      "Edit(//vault/**/*.md)"
+      "Edit(//vault/**/*.md)",
+      "mcp__vikunja"
     ],
     "deny": [
       "Read(//config/**)",
@@ -46,5 +48,25 @@
     ]
   },
   "allowManagedPermissionRulesOnly": true,
-  "allowManagedHooksOnly": true
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /etc/claude-code/guard.js || exit 2",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    {
+      "serverName": "vikunja"
+    }
+  ]
 }

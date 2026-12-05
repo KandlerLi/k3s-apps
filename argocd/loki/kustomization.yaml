@@ -15,3 +15,8 @@ configMapGenerator:
     options:
       # Static name: Argo CD may change only named objects, see k3s-bootstrap's argocd-apps values.
       disableNameSuffixHash: true
+  - name: loki-rules
+    files:
+      - minecraft.yml
+    options:
+      disableNameSuffixHash: true

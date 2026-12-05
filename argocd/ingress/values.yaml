@@ -127,6 +127,35 @@ routes:
     rate_limit:
       average: 600
       burst: 1200
+  # Vikunja's web UI (ADR 0039); it also logs in through Authelia's OIDC.
+  tasks:
+    rule: Host(`tasks.jkandler.de`)
+    priority: 10
+    url: http://vikunja-svc:80
+    forward_auth: true
+    rate_limit:
+      average: 120
+      burst: 240
+    max_body_bytes: 1048576
+  # The phone app can't pass forward-auth, so the API is public (reviewed exception, ADR 0039); login only through Authelia.
+  tasks-api:
+    rule: Host(`tasks.jkandler.de`) && PathPrefix(`/api/`)
+    priority: 20
+    url: http://vikunja-svc:80
+    forward_auth: false
+    rate_limit:
+      average: 120
+      burst: 240
+    max_body_bytes: 1048576
+  # tickbook, the household book: it trusts Authelia's Remote-User header, so forward-auth covers the whole host.
+  tickbook:
+    rule: Host(`tickbook.jkandler.de`)
+    url: http://tickbook-svc:80
+    forward_auth: true
+    rate_limit:
+      average: 120
+      burst: 240
+    max_body_bytes: 1048576
   # Web vault behind Authelia; /admin is left unrouted.
   vaultwarden:
     rule: Host(`vault.jkandler.de`) && !PathPrefix(`/admin`)

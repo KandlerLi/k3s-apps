@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: rotate-oidc-client-secret.sh <grafana|bulwark|paperless|vaultwarden|nextcloud|argocd|argocd-platform> [--new]
+# Usage: rotate-oidc-client-secret.sh <grafana|bulwark|paperless|vaultwarden|vikunja|nextcloud|argocd|argocd-platform> [--new]
 # --new: a client's first secret pair, where both keys don't exist yet.
 # Rotates an Authelia OIDC client secret pair; procedure per client in secrets-manager's runbooks.
 
@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-[ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = "--new" ]; } || fail "usage: $(basename "$0") <grafana|bulwark|paperless|vaultwarden|nextcloud|argocd|argocd-platform> [--new]"
+[ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = "--new" ]; } || fail "usage: $(basename "$0") <grafana|bulwark|paperless|vaultwarden|vikunja|nextcloud|argocd|argocd-platform> [--new]"
 client="$1"
 new_client="${2:-}"
 case "$client" in
@@ -30,6 +30,9 @@ case "$client" in
   vaultwarden)
     client_secret_id="k3s-apps/vaultwarden"
     ;;
+  vikunja)
+    client_secret_id="k3s-apps/vikunja"
+    ;;
   nextcloud)
     client_secret_id="home-infra/nextcloud"
     ;;
@@ -37,7 +40,7 @@ case "$client" in
     client_secret_id="home-infra/argocd"
     ;;
   *)
-    fail "usage: $(basename "$0") <grafana|bulwark|paperless|vaultwarden|nextcloud|argocd|argocd-platform> [--new]"
+    fail "usage: $(basename "$0") <grafana|bulwark|paperless|vaultwarden|vikunja|nextcloud|argocd|argocd-platform> [--new]"
     ;;
 esac
 hash_key="authelia_oidc_${client//-/_}_client_secret_hash"

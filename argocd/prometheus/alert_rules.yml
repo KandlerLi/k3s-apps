@@ -1,5 +1,5 @@
-# Copy of home-infra's alert_rules.yml.j2, rendered with production values (ADR 0035), minus ContainerDown and the
-# AIO backup window: both read the homeserver's cAdvisor, which goes. Keep in step with home-infra until the switch.
+# Alert rules (ADR 0035). Taken over from home-infra's alert_rules.yml.j2 at the switch, minus ContainerDown and the
+# AIO backup window, which read the host's cAdvisor.
 groups:
 - name: host_health
   rules:
@@ -55,7 +55,7 @@ groups:
     expr: |-
       max by (backup) (backup_last_success_timestamp_seconds)
       or max by (backup) (label_replace(
-        kube_cronjob_status_last_successful_time{cronjob=~"authelia-backup|nextcloud-backup|paperless-export|stalwart-backup|vaultwarden-backup"},
+        kube_cronjob_status_last_successful_time{cronjob=~"authelia-backup|nextcloud-backup|paperless-export|stalwart-backup|tickbook-backup|vaultwarden-backup|vikunja-backup"},
         "backup", "$1", "cronjob", "(.+)"))
   - alert: BackupStale
     expr: time() - backup:last_success_timestamp_seconds > 26 * 3600
@@ -74,7 +74,9 @@ groups:
       or absent(backup:last_success_timestamp_seconds{backup="nextcloud-backup"})
       or absent(backup:last_success_timestamp_seconds{backup="paperless-export"})
       or absent(backup:last_success_timestamp_seconds{backup="stalwart-backup"})
+      or absent(backup:last_success_timestamp_seconds{backup="tickbook-backup"})
       or absent(backup:last_success_timestamp_seconds{backup="vaultwarden-backup"})
+      or absent(backup:last_success_timestamp_seconds{backup="vikunja-backup"})
     for: 30m
     labels:
       severity: warning
