@@ -82,7 +82,7 @@ fi
 needs_cluster=0
 for name in "$@"; do
   if [ "${name}" = "laptop" ]; then
-    command -v pass >/dev/null || fail "pass not found"
+    command -v claude-pass >/dev/null || fail "claude-pass not found (dotfiles)"
   else
     needs_cluster=1
   fi
@@ -117,8 +117,8 @@ for name in "$@"; do
 
   case "${name}" in
     laptop)
-      printf '%s\n' "${new_token}" | pass insert -e -f "${pass_entry}" >/dev/null
-      echo "    stored in pass ${pass_entry}; run /mcp in Claude Code to reconnect"
+      printf '%s\n' "${new_token}" | claude-pass insert -e -f "${pass_entry}" >/dev/null
+      echo "    stored in claude-pass ${pass_entry}; run /mcp in Claude Code to reconnect"
       ;;
     remote | jobs)
       key="vikunja_token_${name}"

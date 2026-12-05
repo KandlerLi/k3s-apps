@@ -1,6 +1,6 @@
 {
   "laptop": {
-    "description": "Claude Code on Julian's laptop: mirrors the tracker into Vikunja (labels, Kanban buckets). Stored in pass.",
+    "description": "Claude Code on Julian's laptop: mirrors the tracker into Vikunja (labels, Kanban buckets). Stored in claude-pass, the laptop's store for Claude Code.",
     "title": "claude-laptop",
     "permissions": {
       "mcp": ["access"],
