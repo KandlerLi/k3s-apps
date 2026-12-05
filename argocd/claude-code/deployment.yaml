@@ -35,7 +35,7 @@ spec:
         env:
         - name: QT_QPA_PLATFORM
           value: offscreen
-        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        image: ghcr.io/kandlerli/claude-code:main@sha256:4b6f4fcb5bfd233a7c15a0c5ce036b452165d4fd47ed63819384fc7a078d8d76
         name: initial-sync
         resources:
           limits:
@@ -71,7 +71,7 @@ spec:
         env:
         - name: QT_QPA_PLATFORM
           value: offscreen
-        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        image: ghcr.io/kandlerli/claude-code:main@sha256:4b6f4fcb5bfd233a7c15a0c5ce036b452165d4fd47ed63819384fc7a078d8d76
         name: sync
         resources:
           limits:
@@ -116,7 +116,7 @@ spec:
               optional: true
         - name: TZ
           value: Europe/Berlin
-        image: ghcr.io/kandlerli/claude-code:main@sha256:baae6a234c340d85c05516c7f9a13e346d0538efb85950babef481cc3d107c7b
+        image: ghcr.io/kandlerli/claude-code:main@sha256:4b6f4fcb5bfd233a7c15a0c5ce036b452165d4fd47ed63819384fc7a078d8d76
         name: claude
         resources:
           limits:
