@@ -70,6 +70,9 @@ spec:
           value: contains(groups[*], 'admins') && 'Admin' || 'Viewer'
         - name: GF_AUTH_GENERIC_OAUTH_AUTH_STYLE
           value: InHeader
+        # Straight to Authelia instead of a page with only the sign-in button.
+        - name: GF_AUTH_OAUTH_AUTO_LOGIN
+          value: 'true'
         image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
         livenessProbe:
           failureThreshold: 5
