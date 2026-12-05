@@ -3,7 +3,6 @@ kind: Kustomization
 
 namespace: apps
 
+# Being retired: only the PVC stays until k3s-bootstrap drops the Application (runbook retire-k3s-app).
 resources:
-  - cronjob.yaml
-  - externalsecret.yaml
   - storage.yaml

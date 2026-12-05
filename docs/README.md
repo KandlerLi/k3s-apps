@@ -230,8 +230,8 @@ docs' "Argo CD"). This repo holds its side of the UI on
   Manager through its namespace's SecretStore, refreshed hourly; composite
   files such as Authelia's `configuration.yml` are ESO templates) and the
   Deployment annotation `secret.reloader.stakater.com/reload: <secrets>`,
-  so Reloader restarts it after a rotation (sankey-export is a CronJob and
-  reads its Secrets at each run). Argo CD manages only the
+  so Reloader restarts it after a rotation (a CronJob reads its Secrets at
+  each run). Argo CD manages only the
   ExternalSecrets, never a Secret. Each module keeps only `removed`
   blocks. To pick up a rotation at once:
   `kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`.
@@ -253,10 +253,9 @@ docs' "Argo CD"). This repo holds its side of the UI on
 `checks.yml`'s required `Validate` check renders every app under
 `argocd/` the way Argo CD does (`kubectl kustomize`, `helm template` for
 the ingress chart). Trivy scans
-the manifests and images (`security-scan.yml`). `build-sankey-export.yml`
-and `build-claude-code.yml` build the own images on GitHub-hosted runners
-and push them to GHCR from `main`; `build-claude-code.yml` also builds and
-smoke-tests on pull requests, without pushing. Nothing applies anything:
+the manifests and images (`security-scan.yml`). `build-claude-code.yml`
+builds the own image on GitHub-hosted runners and pushes it to GHCR from
+`main`; it also builds and smoke-tests on pull requests, without pushing. Nothing applies anything:
 Argo CD syncs `main`.
 
 `blocky_postgres_password` is rotated by hand, yearly or on suspicion
@@ -286,7 +285,7 @@ and, once, the kubeconfig k3s generates (its `server:` is already
 scp -o ProxyJump=julian@192.168.178.100 ansible@192.168.101.10:/etc/rancher/k3s/k3s.yaml ~/.kube/k3s-node-1.yaml
 ```
 
-Own images' digests are pinned in their manifests (sankey-export,
+Own images' digests are pinned in their manifests (claude-code, tickbook,
 `:main@sha256:…`); Renovate proposes each new build's. claude-code's
 CLI version is pinned in its Dockerfile, and a bump needs the refusal
 tests in `argocd/claude-code/README.md` before merging.
