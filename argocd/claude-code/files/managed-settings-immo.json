@@ -1,0 +1,55 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableAutoMode": "disable",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [],
+    "deny": [
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "Bash",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "mcp__claude-code-remote",
+      "mcp__claude_ai_Claude_Docs",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "DesignSync",
+      "SendUserFile",
+      "CronCreate",
+      "CronDelete",
+      "RemoteTrigger",
+      "ScheduleWakeup",
+      "SendMessage",
+      "SendToProject",
+      "SendToProjectContext",
+      "PushNotification",
+      "EnterWorktree",
+      "ExitWorktree"
+    ]
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /etc/claude-code/guard.js /nowhere || exit 2",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": []
+}
