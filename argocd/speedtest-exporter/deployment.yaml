@@ -1,0 +1,69 @@
+# Internet bandwidth (HI-100): a scrape runs the Ookla speedtest CLI, which saturates the line for ~30 s.
+# SPEEDTEST_CACHE_FOR caps that at one test an hour; the scrapes in between return the cached result.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: speedtest-exporter
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: speedtest-exporter
+  template:
+    metadata:
+      labels:
+        app: speedtest-exporter
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - env:
+        - name: SPEEDTEST_CACHE_FOR
+          value: "3600"
+        - name: SPEEDTEST_TIMEOUT
+          value: "90"
+        # The CLI stores its license acceptance under $HOME; the root filesystem is read-only.
+        - name: HOME
+          value: /tmp
+        image: ghcr.io/miguelndecarvalho/speedtest-exporter:v3.5.4@sha256:f1064d49124c7fc45faabb87c6c876a2fd04e92b3dc14d4b871301217ba30fed
+        # Not /metrics: that would start a test.
+        livenessProbe:
+          tcpSocket:
+            port: 9798
+          periodSeconds: 30
+          timeoutSeconds: 5
+        name: speedtest-exporter
+        ports:
+        - containerPort: 9798
+          name: http
+        resources:
+          limits:
+            cpu: 500m
+            memory: 128Mi
+          requests:
+            cpu: 10m
+            memory: 48Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          readOnlyRootFilesystem: true
+          # The image's user "speedtest" (adduser -D), by number for runAsNonRoot.
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+      enableServiceLinks: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      shareProcessNamespace: false
+      volumes:
+      - emptyDir:
+          sizeLimit: 16Mi
+        name: tmp

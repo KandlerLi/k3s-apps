@@ -18,6 +18,7 @@ configMapGenerator:
       - dashboards/node-resources.json
       - dashboards/k8s-workloads.json
       - dashboards/service-reachability.json
+      - dashboards/internet.json
       - dashboards/backups.json
       - dashboards/blocky.json
       - dashboards/blocky-postgres.json

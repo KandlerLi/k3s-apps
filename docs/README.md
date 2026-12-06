@@ -162,6 +162,10 @@ in `k3s-bootstrap`'s `argocd.tf`.
   their data on Retain PVs from `k3s-bootstrap`; Prometheus reloads its
   ConfigMaps itself, Loki needs `kubectl -n monitoring rollout restart
   deployment loki`.
+- `argocd/speedtest-exporter/` -- internet bandwidth and latency (HI-100):
+  each scrape of job `speedtest` may run the Ookla speedtest CLI, capped
+  at one test an hour by `SPEEDTEST_CACHE_FOR`. Grafana dashboard
+  "Internet".
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and
