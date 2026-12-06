@@ -143,16 +143,17 @@ def digest(state):
             rows[cols[0]] = (min(int(cols[1]), 10), clean(cols[2], 160), clean(cols[3], 300))
     missing = [i for i in state["ids"] if i not in rows]
     groups = [("Passend", 7, 10), ("Vielleicht", 4, 6), ("Aussortiert", 0, 3)]
-    out = []
+    out, counts = [], {}
     for title, low, high in groups:
         hits = sorted(((s, i, k, r) for i, (s, k, r) in rows.items() if low <= s <= high), reverse=True)
+        counts[title.lower()] = len(hits)
         out.append(f"== {title} ({len(hits)}) ==\n")
         for score, i, info, reason in hits:
             out.append(f"[{score}/10] {info}\n{reason}\nhttps://www.{PORTAL}/expose/{i}\n")
     if missing:
         out.append("== Nicht bewertet ==\n" + "\n".join(f"https://www.{PORTAL}/expose/{i}" for i in missing) + "\n")
-    passend = sum(1 for s, _, _ in rows.values() if s >= 7)
-    return passend, "\n".join(out)
+    counts["nicht bewertet"] = len(missing)
+    return counts, "\n".join(out)
 
 
 def send():
@@ -164,9 +165,10 @@ def send():
     msg["From"] = SENDER
     msg["To"] = recipient
     if state["ids"]:
-        passend, text = digest(state)
-        msg["Subject"] = f"Hausangebote: {passend} passend, {len(state['ids'])} neu"
+        counts, text = digest(state)
+        msg["Subject"] = f"Hausangebote: {counts['passend']} passend, {len(state['ids'])} neu"
     else:
+        counts = {}
         msg["Subject"] = "Hausangebote: heute nichts Neues"
         text = "Seit gestern sind keine neuen Angebote gekommen.\n"
     msg.set_content(text)
@@ -180,7 +182,8 @@ def send():
             imap.create(folder)
             imap.uid("MOVE", ",".join(uids), folder)
     imap.logout()
-    print(f"send: digest sent, {len(state['done'])} mails moved, {len(state['ignored'])} ignored")
+    scored = ", ".join(f"{n} {k}" for k, n in counts.items()) or "no listings"
+    print(f"send: digest sent ({scored}), {len(state['done'])} mails moved, {len(state['ignored'])} ignored")
 
 
 if __name__ == "__main__":
