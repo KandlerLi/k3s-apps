@@ -27,5 +27,13 @@
       "projects": ["read_all", "read_one"],
       "tasks": ["read_all", "read_one"]
     }
+  },
+  "sticks": {
+    "description": "pass-sticks on Julian's laptop (dotfiles): keeps the task 'Refresh the offline backup media' current. Stored in ~/.config/pass-sticks/vikunja-token (0400). projects.read_all only for this script's check of the new token.",
+    "title": "pass-sticks",
+    "permissions": {
+      "projects": ["read_all"],
+      "tasks": ["create", "read_all", "read_one", "update"]
+    }
   }
 }
