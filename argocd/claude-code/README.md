@@ -70,6 +70,9 @@ key through Stalwart's management API (`x:Account/set`, `x:AppPassword/set`
 with `accountId` of `immo`), no switch to the internal directory; the
 secrets-manager runbook `k3s-apps/claude-code.md` has the commands. Then the
 three keys, and the portal's saved searches pointed at `immo@jkandler.de`.
+The account's active Sieve script `forward-to-julian` (`redirect :copy` to
+`julian@jkandler.de`, then `keep`) sends Julian a copy of every mail; the job
+still reads the original.
 
 ## Before merging a CLI bump
 
