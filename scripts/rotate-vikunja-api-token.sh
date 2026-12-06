@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: rotate-vikunja-api-token.sh [--check] <laptop|remote|jobs>...
+# Usage: rotate-vikunja-api-token.sh [--check] <laptop|remote|jobs|sticks>...
 # Replaces Claude Code's Vikunja API tokens with fresh 90-day ones, scopes from
 # vikunja-api-tokens.json. --check only validates the login and the scopes.
 # Procedure: secrets-manager's k3s-apps/claude-code runbook.
@@ -27,7 +27,7 @@ fail() {
   exit 1
 }
 
-usage="usage: $(basename "$0") [--check] <laptop|remote|jobs>..."
+usage="usage: $(basename "$0") [--check] <laptop|remote|jobs|sticks>..."
 check_only=0
 if [ "${1:-}" = "--check" ]; then
   check_only=1
@@ -83,7 +83,7 @@ needs_cluster=0
 for name in "$@"; do
   if [ "${name}" = "laptop" ]; then
     command -v claude-pass >/dev/null || fail "claude-pass not found (dotfiles)"
-  else
+  elif [ "${name}" != "sticks" ]; then
     needs_cluster=1
   fi
 done
@@ -120,6 +120,13 @@ for name in "$@"; do
       printf '%s\n' "${new_token}" | claude-pass insert -e -f "${pass_entry}" >/dev/null
       echo "    stored in claude-pass ${pass_entry}; run /mcp in Claude Code to reconnect"
       ;;
+    sticks)
+      file="${HOME}/.config/pass-sticks/vikunja-token"
+      mkdir -p "$(dirname "${file}")"
+      rm -f "${file}"
+      (umask 377 && printf '%s\n' "${new_token}" > "${file}")
+      echo "    stored in ${file}"
+      ;;
     remote | jobs)
       key="vikunja_token_${name}"
       current="$(aws secretsmanager get-secret-value --secret-id "${secret_id}" --region "${region}" \
@@ -151,5 +158,5 @@ done
 unset jwt
 
 echo
-echo "Done. Tokens that don't start with claude-laptop/-remote/-jobs are left alone:"
+echo "Done. Tokens that don't start with claude-laptop/-remote/-jobs or pass-sticks are left alone:"
 echo "check Vikunja's API tokens page once, then set last_rotated in secrets-manager's rotation-schedule.json."
