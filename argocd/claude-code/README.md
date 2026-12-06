@@ -64,11 +64,12 @@ force-sync `claude-code-immo`. The prompt is `files/immo.md`. **Run now:**
 `kubectl -n claude-code create job immo-test --from=cronjob/claude-code-immo`.
 **Pause:** `suspend: true` in Git.
 
-**Setup** (once): create the Stalwart account `immo` with the address
-`immo@jkandler.de` and an app password (Stalwart runbook: an app password
-needs the brief switch to the internal directory), store the three keys
-(secrets-manager runbook `k3s-apps/claude-code.md`), and point the portal's
-saved searches at `immo@jkandler.de`.
+**Setup** (once, done 2026-12-06): the Stalwart account `immo`
+(`immo@jkandler.de`) and its app password were created with the admin API
+key through Stalwart's management API (`x:Account/set`, `x:AppPassword/set`
+with `accountId` of `immo`), no switch to the internal directory; the
+secrets-manager runbook `k3s-apps/claude-code.md` has the commands. Then the
+three keys, and the portal's saved searches pointed at `immo@jkandler.de`.
 
 ## Before merging a CLI bump
 
