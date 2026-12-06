@@ -1,0 +1,13 @@
+# In-cluster only: k3s' Prometheus scrapes it by name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: speedtest-exporter-svc
+  namespace: monitoring
+spec:
+  ports:
+  - port: 9798
+    targetPort: 9798
+  selector:
+    app: speedtest-exporter
+  type: ClusterIP

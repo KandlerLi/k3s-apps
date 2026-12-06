@@ -2,7 +2,7 @@
 """Builds the Grafana dashboards for k3s-apps/argocd/grafana/dashboards.
 
 Usage: scripts/grafana-dashboards.py [dashboards-dir]  (default: argocd/grafana/dashboards, rewritten in place)
-Generated from scratch: overview, node-resources (Resources), k8s-workloads, service-reachability (Services & certificates).
+Generated from scratch: overview, node-resources (Resources), k8s-workloads, service-reachability (Services & certificates), internet.
 Kept and normalised (title, tags, links, refresh, collapsed rows): backups, blocky, blocky-postgres, github-runners;
 edit those in Grafana's JSON as before, then rerun this script. Every query was run against Prometheus when it was written.
 """
@@ -441,6 +441,30 @@ b.add(table("Firing alerts", [tgt('ALERTS{alertstate="firing"}', "A", instant=Tr
             exclude=["Value", "__name__", "alertstate", "job"], order=["alertname", "severity"]), 0, 24, 6, newline=True)
 outputs["overview.json"] = dashboard("monitoring-overview", "Overview", "Is everything fine? Status of hosts, services, apps and backups; "
                                      "links lead to the detail dashboards.", b, time_from="now-1h")
+
+# --- 4. Internet ---------------------------------------------------------------------------------------------------
+b = Board()
+OK = ' and on () speedtest_up{job="speedtest"} == 1'
+
+
+def sp(metric):
+    return f'speedtest_{metric}{{job="speedtest"}}{OK}'
+
+
+b.add(stat("Download", [tgt(sp("download_bits_per_second"))], "bps", "Last successful speedtest (hourly).", decimals=0,
+           no_value="NO DATA"), 0, 6, 4)
+b.add(stat("Upload", [tgt(sp("upload_bits_per_second"))], "bps", "Last successful speedtest (hourly).", decimals=0,
+           no_value="NO DATA"), 6, 6, 4)
+b.add(stat("Ping", [tgt(sp("ping_latency_milliseconds"))], "ms", "Latency to the speedtest server.", decimals=1,
+           no_value="NO DATA"), 12, 6, 4)
+b.add(updown("Last test", [tgt('speedtest_up{job="speedtest"}', "A", "speedtest")], "Red: the last speedtest failed.", None, text_mode="value"),
+      18, 6, 4, newline=True)
+b.add(ts("Bandwidth", [tgt(sp("download_bits_per_second"), "A", "download"), tgt(sp("upload_bits_per_second"), "B", "upload")], "bps",
+         "Ookla speedtest from the k3s cluster, once an hour; gaps are failed tests."), 0, 24, 9, newline=True)
+b.add(ts("Latency", [tgt(sp("ping_latency_milliseconds"), "A", "ping"), tgt(sp("jitter_latency_milliseconds"), "B", "jitter")], "ms",
+         "Measured during the speedtest."), 0, 24, 8, newline=True)
+outputs["internet.json"] = dashboard("monitoring-internet", "Internet", "Bandwidth and latency of the home internet connection.", b,
+                                     time_from="now-7d")
 
 # --- polished existing dashboards -----------------------------------------------------------------------------------
 

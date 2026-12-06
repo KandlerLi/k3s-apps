@@ -88,6 +88,14 @@ scrape_configs:
           container_(cpu_usage_seconds_total|cpu_cfs_periods_total|cpu_cfs_throttled_periods_total|memory_working_set_bytes|spec_memory_limit_bytes|oom_events_total|network_receive_bytes_total|network_transmit_bytes_total|fs_reads_bytes_total|fs_writes_bytes_total)
         action: keep
 
+  # Scraped often so the series stays continuous; the exporter runs a real test only once an hour (its deployment.yaml).
+  - job_name: speedtest
+    scrape_interval: 2m
+    scrape_timeout: 100s
+    static_configs:
+      - targets:
+          - speedtest-exporter-svc.monitoring.svc.cluster.local:9798
+
   # blackbox's multi-target pattern: each target is a query param on /probe.
   - job_name: blackbox_http
     metrics_path: /probe
