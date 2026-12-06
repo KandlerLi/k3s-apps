@@ -22,7 +22,7 @@ spec:
       - env:
         - name: TICKBOOK_DEFAULT_LOCALE
           value: de
-        image: ghcr.io/kandlerli/tickbook:1.9.0@sha256:98e774d1bf61e930e18bce7237b6e3641a3d2fe274a13719ee30cdd71d7ae58e
+        image: ghcr.io/kandlerli/tickbook:1.10.0@sha256:80c340a7ada57ea3e74372aef221466333fa1a28080b6e41f2ea348261956211
         livenessProbe:
           httpGet:
             path: /healthz
