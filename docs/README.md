@@ -21,8 +21,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Serves `home.jkandler.de` in production. Deployed by Argo CD: see
   "Argo CD" below. Its route is in `argocd/ingress/values.yaml`.
 - `argocd/claude-code/` -- Claude Code Remote Control on a synced copy of
-  the `second-brain` vault, in its own namespace `claude-code` (ADR 0038);
-  login, renewal and refusal tests are in its `README.md`.
+  the `second-brain` vault, in its own namespace `claude-code` (ADR 0038),
+  plus its jobs (weekly review, daily property search digest); login,
+  renewal and refusal tests are in its `README.md`.
 - `argocd/vikunja/` -- Vikunja, the task list on `tasks.jkandler.de` (ADR 0039),
   SQLite with a nightly snapshot; its API is public, login only through Authelia.
 - `argocd/tickbook/` -- tickbook, the household book on `tickbook.jkandler.de`

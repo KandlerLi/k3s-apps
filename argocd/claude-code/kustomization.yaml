@@ -5,6 +5,7 @@ resources:
   - cronjob.yaml
   - deployment.yaml
   - externalsecret.yaml
+  - immo-cronjob.yaml
   - networkpolicy.yaml
   - storage.yaml
 configMapGenerator:
@@ -24,6 +25,13 @@ configMapGenerator:
       - managed-settings.json=files/managed-settings-weekly-review.json
       - files/weekly-review.md
       - files/weekly-review.sh
+  - name: claude-code-immo
+    files:
+      - files/guard.js
+      - managed-settings.json=files/managed-settings-immo.json
+      - files/immo.md
+      - files/immo.py
+      - files/immo.sh
 generatorOptions:
   # The apps Argo CD's Role names the ConfigMap.
   disableNameSuffixHash: true

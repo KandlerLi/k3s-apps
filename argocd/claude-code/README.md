@@ -50,6 +50,26 @@ Nothing is uploaded unless the note was written. The prompt is
 weekly-review-test --from=cronjob/claude-code-weekly-review`. **Pause:**
 `suspend: true` in Git. Logs: Loki, namespace `claude-code`.
 
+`claude-code-immo` (daily 07:00): the property search digest (ADR 0038,
+property search amendment). `fetch` reads ImmoScout24 alert mails from the
+Stalwart account `immo` over IMAPS, keeps only DMARC-passing mails from the
+portal and writes their text with the expose IDs to `/work`. `claude` scores
+them with `claude -p --tools ""`, no tools at all, the answer on stdout.
+`send` mails a plain-text digest to the recipient, with links it builds
+from the IDs `fetch` found, then moves the mails to `Verarbeitet` (others
+to `Ignoriert`), so a failed run retries them next morning. Criteria and
+recipient are keys of `k3s-apps/claude-code` (`immo_criteria`,
+`immo_recipient`), not in this public repo; change the criteria there and
+force-sync `claude-code-immo`. The prompt is `files/immo.md`. **Run now:**
+`kubectl -n claude-code create job immo-test --from=cronjob/claude-code-immo`.
+**Pause:** `suspend: true` in Git.
+
+**Setup** (once): create the Stalwart account `immo` with the address
+`immo@jkandler.de` and an app password (Stalwart runbook: an app password
+needs the brief switch to the internal directory), store the three keys
+(secrets-manager runbook `k3s-apps/claude-code.md`), and point the portal's
+saved searches at `immo@jkandler.de`.
+
 ## Before merging a CLI bump
 
 New CLI versions can bring new built-in tools, and the managed settings
@@ -67,3 +87,5 @@ managed settings, and check that it:
 5. lists Vikunja tools without any delete tool, can create and complete a task
    (remote), and the jobs token can't write (check `tools/list` with each token
    after a Vikunja bump too).
+6. with `files/managed-settings-immo.json` and `--tools ""`, has no tool at all
+   (the property search job).

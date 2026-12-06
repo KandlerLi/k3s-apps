@@ -1,0 +1,194 @@
+# Daily property search digest (ADR 0038, property search amendment): fetch alert mails, claude -p without tools, send; a failed step stops the rest.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: claude-code-immo
+  namespace: claude-code
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 900
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: claude-code-immo
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          initContainers:
+          - args:
+            - python3
+            - /etc/job/immo.py
+            - fetch
+            env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+            name: fetch
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /work
+              name: work
+            - mountPath: /etc/job
+              name: job
+              readOnly: true
+            - mountPath: /etc/immo
+              name: mail
+              readOnly: true
+            - mountPath: /tmp
+              name: mail-tmp
+          - args:
+            - sh
+            - /etc/job/immo.sh
+            env:
+            - name: CLAUDE_CONFIG_DIR
+              value: /config
+            - name: ENABLE_CLAUDEAI_MCP_SERVERS
+              value: "false"
+            - name: TZ
+              value: Europe/Berlin
+            image: ghcr.io/kandlerli/claude-code:main@sha256:4b6f4fcb5bfd233a7c15a0c5ce036b452165d4fd47ed63819384fc7a078d8d76
+            name: claude
+            resources:
+              limits:
+                memory: 1Gi
+              requests:
+                cpu: 50m
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /work
+              name: work
+            - mountPath: /config
+              name: config
+            - mountPath: /etc/claude-code
+              name: managed
+              readOnly: true
+            - mountPath: /etc/job
+              name: job
+              readOnly: true
+            - mountPath: /etc/immo
+              name: criteria
+              readOnly: true
+            - mountPath: /etc/claude-token
+              name: token
+              readOnly: true
+            - mountPath: /home/node
+              name: claude-home
+            - mountPath: /tmp
+              name: claude-tmp
+            workingDir: /work
+          containers:
+          - args:
+            - python3
+            - /etc/job/immo.py
+            - send
+            env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+            name: send
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /work
+              name: work
+            - mountPath: /etc/job
+              name: job
+              readOnly: true
+            - mountPath: /etc/immo
+              name: mail
+              readOnly: true
+            - mountPath: /tmp
+              name: mail-tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - emptyDir: {}
+            name: work
+          - configMap:
+              items:
+              - key: guard.js
+                path: guard.js
+              - key: managed-settings.json
+                path: managed-settings.json
+              name: claude-code-immo
+            name: managed
+          - configMap:
+              items:
+              - key: immo.md
+                path: immo.md
+              - key: immo.py
+                path: immo.py
+              - key: immo.sh
+                path: immo.sh
+              name: claude-code-immo
+            name: job
+          # The app password never reaches the claude container, the criteria only it.
+          - name: mail
+            secret:
+              defaultMode: 0440
+              items:
+              - key: app_password
+                path: app_password
+              - key: recipient
+                path: recipient
+              secretName: claude-code-immo
+          - name: criteria
+            secret:
+              defaultMode: 0440
+              items:
+              - key: criteria
+                path: criteria
+              secretName: claude-code-immo
+          - name: token
+            secret:
+              defaultMode: 0440
+              secretName: claude-code-oauth-token
+          - emptyDir: {}
+            name: config
+          - emptyDir: {}
+            name: claude-home
+          - emptyDir: {}
+            name: claude-tmp
+          - emptyDir: {}
+            name: mail-tmp
+  schedule: '0 7 * * *'
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  timeZone: Europe/Berlin
