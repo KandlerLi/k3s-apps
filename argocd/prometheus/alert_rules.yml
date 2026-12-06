@@ -83,6 +83,25 @@ groups:
     annotations:
       summary: Backup {{ $labels.backup }} has no recorded successful run
       description: Its marker file or CronJob success time doesn't exist -- it has never succeeded, or its metric source is down.
+- name: reboots
+  rules:
+  # Fed by home-infra's reboot_required role on the homeserver and every k3s VM.
+  - alert: RebootPending
+    expr: node_reboot_required == 1 and on(instance) (time() - node_reboot_required_since_timestamp_seconds) > 7 * 86400
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: '{{ or $labels.node "The homeserver" }} has waited over 7 days for a reboot'
+      description: An installed kernel update only takes effect after a reboot, and nothing reboots automatically. A homeserver reboot restarts the k3s VMs too, see home-infra-docs operations.md, "Plain reboot".
+  - alert: RebootStatusMissing
+    expr: up{job=~"node_exporter|k3s_node_exporter"} == 1 unless on(instance) node_reboot_required
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: '{{ or $labels.node "The homeserver" }} reports no reboot status'
+      description: node_exporter is up but has no node_reboot_required, so RebootPending can't fire for it. Check the reboot-required-textfile timer on the host and node_exporter's textfile directory flag.
 - name: k3s_node_health
   rules:
   - alert: K3sNodeDown
