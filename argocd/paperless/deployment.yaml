@@ -45,8 +45,9 @@ spec:
           value: redis://127.0.0.1:6379
         - name: PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS
           value: 'true'
+        # Superuser sees every document: its own group, not admins (ADR 0042).
         - name: PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP
-          value: admins
+          value: paperless-admins
         - name: PAPERLESS_SOCIAL_AUTO_SIGNUP
           value: 'true'
         - name: PAPERLESS_TASK_WORKERS
@@ -178,7 +179,7 @@ spec:
         - ''
         - --appendonly
         - 'no'
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: redis:8-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434
         name: redis
         readinessProbe:
           exec:
