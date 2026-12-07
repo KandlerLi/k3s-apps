@@ -13,6 +13,7 @@ configMapGenerator:
       - files/index.html
       - files/style.css
       - files/favicon-128.png
+      - files/default.conf
     options:
       # Keeps the name Terraform created, so Argo CD adopts the live ConfigMap.
       disableNameSuffixHash: true
