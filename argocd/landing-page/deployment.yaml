@@ -12,6 +12,9 @@ spec:
     metadata:
       labels:
         app: landing-page
+      # nginx reads default.conf only at start: bump this with every change to it, so the Pod rolls.
+      annotations:
+        landing-page/nginx-config-revision: "2"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -56,7 +59,6 @@ spec:
               - {key: index.html, path: index.html}
               - {key: style.css, path: style.css}
               - {key: favicon-128.png, path: favicon-128.png}
-        # nginx reads it only at start: a changed default.conf needs a Pod restart.
         - name: nginx
           configMap:
             name: landing-page-html
