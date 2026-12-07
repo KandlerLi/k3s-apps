@@ -59,9 +59,10 @@ routes:
     rule: Host(`home.jkandler.de`)
     url: http://landing-page-svc:80
     forward_auth: true
+    # Per minute; a page view is up to three requests (page, stylesheet, favicon).
     rate_limit:
-      average: 10
-      burst: 5
+      average: 60
+      burst: 30
     max_body_bytes: 16384
   # No body-size limit (attachments); Bulwark calls Stalwart's JMAP from the browser, so Stalwart needs CORS for this origin.
   mail:

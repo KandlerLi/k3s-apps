@@ -14,8 +14,9 @@ Nach Themen, je Punkt ein Satz mit Link auf die Notiz ([[notiz-name]]).
 ## Offen
 Zuerst aus Vikunja (die `vikunja`-Werkzeuge, nur lesen): überfällige Aufgaben und
 solche, die in den nächsten sieben Tagen fällig sind, mit Datum. Dann offene
-Aufgaben und Fragen aus den Notizen, die noch nicht in Vikunja stehen. Das
-Wichtigste zuerst.
+Aufgaben und Fragen aus den Notizen, die noch nicht in Vikunja stehen. Für
+diesen Abgleich alle offenen Aufgaben lesen: Die Liste kommt in Seiten, lies
+jede Seite bis `total_pages`. Das Wichtigste zuerst.
 
 ## Vorschläge
 Höchstens drei, nur wenn sie sich aus den Notizen ergeben.
