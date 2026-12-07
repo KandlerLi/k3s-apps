@@ -144,3 +144,23 @@ groups:
     annotations:
       summary: '{{ $labels.node }}''s root disk is over 85% full'
       description: Same threshold as the homeserver's own RootDiskAlmostFull -- a full root disk on either k3s node risks containerd/kubelet themselves failing, not just workloads on it.
+- name: cronjobs
+  rules:
+  - alert: CronJobRunNotSucceeded
+    expr: |
+      kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time
+      or (kube_cronjob_status_last_schedule_time unless on(namespace, cronjob) kube_cronjob_status_last_successful_time)
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: CronJob {{ $labels.namespace }}/{{ $labels.cronjob }}'s last run has not succeeded
+      description: The last scheduled run started over an hour ago and hasn't completed successfully, so it failed or still hangs. `kubectl -n {{ $labels.namespace }} get jobs` and the Job's Pod logs show why. Resolves with the next successful run.
+  - alert: CronJobNotScheduled
+    expr: time() - kube_cronjob_next_schedule_time > 3600 and on(namespace, cronjob) kube_cronjob_spec_suspend == 0
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} missed its scheduled run
+      description: Its next run was due over an hour ago and no Job was started, though the CronJob isn't suspended. Check the CronJob's events with `kubectl -n {{ $labels.namespace }} describe cronjob {{ $labels.cronjob }}`.
