@@ -8,6 +8,7 @@ resources:
   - immo-cronjob.yaml
   - networkpolicy.yaml
   - storage.yaml
+  - tasks-cronjob.yaml
 configMapGenerator:
   - name: claude-code-remote
     files:
@@ -32,6 +33,9 @@ configMapGenerator:
       - files/immo.md
       - files/immo.py
       - files/immo.sh
+  - name: claude-code-tasks
+    files:
+      - files/tasks.py
 generatorOptions:
   # The apps Argo CD's Role names the ConfigMap.
   disableNameSuffixHash: true

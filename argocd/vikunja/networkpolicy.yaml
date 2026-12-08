@@ -1,4 +1,4 @@
-# Only Traefik and Claude Code's Pods (MCP) get in; out, only cluster DNS and Traefik for Authelia (no avatars, mail or webhooks).
+# Only Traefik, Claude Code's Pods (MCP) and the task digest job (API) get in; out, only cluster DNS and Traefik for Authelia (no avatars, mail or webhooks).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -43,6 +43,17 @@ spec:
         - key: app
           operator: In
           values: [claude-code-remote, claude-code-job]
+    ports:
+    - port: 3456
+      protocol: TCP
+  # The task digest job reads tasks over the REST API (ADR 0038, task digest amendment).
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: claude-code
+      podSelector:
+        matchLabels:
+          app: claude-code-tasks
     ports:
     - port: 3456
       protocol: TCP
