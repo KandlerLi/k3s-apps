@@ -1,0 +1,68 @@
+# Daily task digest (ADR 0038, task digest amendment): reads today's Vikunja tasks and mails them; a script, no Claude.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: claude-code-tasks
+  namespace: claude-code
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: claude-code-tasks
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          containers:
+          - args:
+            - python3
+            - /etc/job/tasks.py
+            env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+            name: send
+            resources:
+              limits:
+                memory: 128Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /etc/job
+              name: job
+              readOnly: true
+            - mountPath: /etc/tasks
+              name: secrets
+              readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - configMap:
+              name: claude-code-tasks
+            name: job
+          - name: secrets
+            secret:
+              defaultMode: 0440
+              secretName: claude-code-tasks
+  schedule: '0 7 * * *'
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  timeZone: Europe/Berlin

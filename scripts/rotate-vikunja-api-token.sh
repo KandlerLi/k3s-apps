@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: rotate-vikunja-api-token.sh [--check] <laptop|remote|jobs|sticks>...
+# Usage: rotate-vikunja-api-token.sh [--check] <laptop|remote|jobs|tasks|sticks>...
 # Replaces Claude Code's Vikunja API tokens with fresh 90-day ones, scopes from
 # vikunja-api-tokens.json. --check only validates the login and the scopes.
 # Procedure: secrets-manager's k3s-apps/claude-code runbook.
@@ -27,7 +27,7 @@ fail() {
   exit 1
 }
 
-usage="usage: $(basename "$0") [--check] <laptop|remote|jobs|sticks>..."
+usage="usage: $(basename "$0") [--check] <laptop|remote|jobs|tasks|sticks>..."
 check_only=0
 if [ "${1:-}" = "--check" ]; then
   check_only=1
@@ -127,7 +127,7 @@ for name in "$@"; do
       (umask 377 && printf '%s\n' "${new_token}" > "${file}")
       echo "    stored in ${file}"
       ;;
-    remote | jobs)
+    remote | jobs | tasks)
       key="vikunja_token_${name}"
       current="$(aws secretsmanager get-secret-value --secret-id "${secret_id}" --region "${region}" \
         --query SecretString --output text)" || fail "get-secret-value failed (aws login expired?)"
@@ -137,8 +137,10 @@ for name in "$@"; do
         --secret-string "file://${tmp}" >/dev/null || fail "put-secret-value failed"
       rm -f "${tmp}"
       tmp=""
-      kubectl -n claude-code annotate externalsecret claude-code-vikunja force-sync="$(date +%s)" --overwrite >/dev/null \
-        || echo "    could not force-sync claude-code-vikunja; ESO picks it up within the hour"
+      es="claude-code-vikunja"
+      [ "${name}" = "tasks" ] && es="claude-code-tasks"
+      kubectl -n claude-code annotate externalsecret "${es}" force-sync="$(date +%s)" --overwrite >/dev/null \
+        || echo "    could not force-sync ${es}; ESO picks it up within the hour"
       echo "    stored in ${secret_id} (${key}); Reloader restarts the Remote Control Pod"
       ;;
   esac
@@ -158,5 +160,5 @@ done
 unset jwt
 
 echo
-echo "Done. Tokens that don't start with claude-laptop/-remote/-jobs or pass-sticks are left alone:"
+echo "Done. Tokens that don't start with claude-laptop/-remote/-jobs/-tasks or pass-sticks are left alone:"
 echo "check Vikunja's API tokens page once, then set last_rotated in secrets-manager's rotation-schedule.json."

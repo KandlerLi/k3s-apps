@@ -28,6 +28,14 @@
       "tasks": ["read_all", "read_one"]
     }
   },
+  "tasks": {
+    "description": "Task digest job (ADR 0038, task digest amendment): reads tasks and project names over the REST API, no MCP. Secrets Manager key vikunja_token_tasks.",
+    "title": "claude-tasks",
+    "permissions": {
+      "projects": ["read_all"],
+      "tasks": ["read_all"]
+    }
+  },
   "sticks": {
     "description": "pass-sticks on Julian's laptop (dotfiles): keeps the task 'Refresh the offline backup media' current. Stored in ~/.config/pass-sticks/vikunja-token (0400). projects.read_all only for this script's check of the new token.",
     "title": "pass-sticks",
