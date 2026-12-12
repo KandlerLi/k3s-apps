@@ -366,7 +366,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(time() - max by (name) (container_last_seen{job=\"cadvisor\", name!=\"\", name!~\"nextcloud-aio-(borgbackup|watchtower)\"}) < bool 120)",
+          "expr": "min(time() - max by (name) (container_last_seen{job=\"cadvisor\", name!=\"\"}) < bool 120)",
           "refId": "C",
           "legendFormat": "host containers"
         },
