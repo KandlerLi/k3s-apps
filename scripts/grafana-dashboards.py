@@ -293,11 +293,6 @@ b.add(table("Pods", [tgt(CPU_POD, "A", instant=True, fmt="table"), tgt(MEM_POD, 
                                               ov("memory", {"unit": "bytes", "decimals": 1})]), 0, 24, 8, newline=True)
 b.add(ts("CPU per Pod (cores)", [tgt(CPU_POD, "A", "{{pod}}")], "short", "Pick a namespace and app above to narrow down."), 0, 12, 8)
 b.add(ts("Memory per Pod", [tgt(MEM_POD, "A", "{{pod}}")], "bytes", "Working set per Pod."), 12, 12, 8, newline=True)
-b.row("Docker on the host", collapsed=True, inner=[
-    (ts("CPU per container", [tgt('sum by (name) (rate(container_cpu_usage_seconds_total{job="cadvisor", name!=""}[$__rate_interval]))',
-                                  "A", "{{name}}")], "short", "Docker containers on the homeserver (cAdvisor), in cores."), 0, 12, 8, False),
-    (ts("Memory per container", [tgt('sum by (name) (container_memory_working_set_bytes{job="cadvisor", name!=""})', "A", "{{name}}")],
-        "bytes", "Working set per Docker container on the homeserver."), 12, 12, 8, True)])
 WL_QUERY = 'query_result(' + MEM_WL + ')'
 outputs["node-resources.json"] = dashboard(
     RES_UID, "Resources", "CPU, memory, disks and load of the homeserver and each k3s node; usage by app with drill-down to Pods.", b,
@@ -407,10 +402,9 @@ b.add(stat("Up since", [tgt('time() - node_boot_time_seconds{job="node_exporter"
 b.add(updown("Infrastructure", [
     tgt('up{job="node_exporter"}', "A", "homeserver"),
     tgt('kube_node_status_condition{condition="Ready", status="true"}', "B", "{{node}}"),
-    tgt('min(time() - max by (name) (container_last_seen{job="cadvisor", name!=""}) < bool 120)', "C", "host containers"),
     tgt('min(up)', "D", "monitoring targets"),
     tgt('sum(github_runners{state="offline"}) == bool 0', "E", "CI runners")],
-    "Homeserver and nodes up, host containers seen, every scrape target up, no offline runner.", link("Resources", RES_UID)), 0, 24, 4,
+    "Homeserver and nodes up, every scrape target up, no offline runner.", link("Resources", RES_UID)), 0, 24, 4,
     newline=True)
 b.add(updown("Public services", [tgt(SERVICE % "probe_success", "A", "{{service}}")], "blackbox probes.",
              link("Services & certificates", SVC_UID)), 0, 24, 4, newline=True)
