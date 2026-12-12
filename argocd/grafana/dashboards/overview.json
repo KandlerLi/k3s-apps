@@ -341,7 +341,7 @@
     {
       "type": "stat",
       "title": "Infrastructure",
-      "description": "Homeserver and nodes up, host containers seen, every scrape target up, no offline runner.",
+      "description": "Homeserver and nodes up, every scrape target up, no offline runner.",
       "targets": [
         {
           "datasource": {
@@ -360,15 +360,6 @@
           "expr": "kube_node_status_condition{condition=\"Ready\", status=\"true\"}",
           "refId": "B",
           "legendFormat": "{{node}}"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "min(time() - max by (name) (container_last_seen{job=\"cadvisor\", name!=\"\"}) < bool 120)",
-          "refId": "C",
-          "legendFormat": "host containers"
         },
         {
           "datasource": {
