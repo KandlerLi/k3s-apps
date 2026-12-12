@@ -1,4 +1,4 @@
-# Paper with Geyser and Floodgate, so Java and Bedrock players share one world; mc-backup tars it nightly. See home-infra-docs ADR 0036.
+# Paper with Geyser and Floodgate, so Java and Bedrock players share one world, and Multiverse for more worlds; mc-backup tars it nightly. See home-infra-docs ADR 0036.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -84,11 +84,12 @@ spec:
           value: PAPER
         - name: VERSION
           value: "26.3"
-        # Unpinned on purpose: Bedrock clients auto-update, and only the latest Geyser speaks their protocol.
+        # Geyser and Floodgate unpinned on purpose: Bedrock clients auto-update, and only the latest Geyser speaks their protocol.
         - name: PLUGINS
           value: |
             https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot
             https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot
+            https://cdn.modrinth.com/data/3wmN97b8/versions/de7TbcZG/multiverse-core-5.8.2.jar
         - name: MEMORY
           value: 3G
         - name: USE_AIKAR_FLAGS
@@ -104,6 +105,9 @@ spec:
           value: |
             kandiman
             00000000-0000-0000-0009-01f4da00ccee
+        - name: OPS
+          value: |
+            kandiman
         - name: MAX_PLAYERS
           value: "8"
         # Lower than vanilla's 10: the i7-2600's single-core speed is the limit.
