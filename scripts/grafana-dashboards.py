@@ -407,8 +407,7 @@ b.add(stat("Up since", [tgt('time() - node_boot_time_seconds{job="node_exporter"
 b.add(updown("Infrastructure", [
     tgt('up{job="node_exporter"}', "A", "homeserver"),
     tgt('kube_node_status_condition{condition="Ready", status="true"}', "B", "{{node}}"),
-    tgt('min(time() - max by (name) (container_last_seen{job="cadvisor", name!="", '
-        'name!~"nextcloud-aio-(borgbackup|watchtower)"}) < bool 120)', "C", "host containers"),
+    tgt('min(time() - max by (name) (container_last_seen{job="cadvisor", name!=""}) < bool 120)', "C", "host containers"),
     tgt('min(up)', "D", "monitoring targets"),
     tgt('sum(github_runners{state="offline"}) == bool 0', "E", "CI runners")],
     "Homeserver and nodes up, host containers seen, every scrape target up, no offline runner.", link("Resources", RES_UID)), 0, 24, 4,
