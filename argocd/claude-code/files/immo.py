@@ -18,7 +18,6 @@ TLS_NAME = "stalwart.jkandler.de"
 USER = "immo"
 SENDER = "immo@jkandler.de"
 PORTAL = "immobilienscout24.de"
-DONE_FOLDER = "Verarbeitet"
 IGNORED_FOLDER = "Ignoriert"
 WORK = "/work"
 MAX_TEXT = 20000
@@ -116,10 +115,13 @@ def fetch():
             continue
         text, sources = body_text(msg)
         ids = sorted({m for s in sources for m in EXPOSE.findall(s)})
+        # "done" mails get deleted, so one without a listing (e.g. about the portal account) is kept.
+        if not ids:
+            state["ignored"].append(uid.decode())
+            continue
         state["done"].append(uid.decode())
-        if ids:
-            state["ids"] += [i for i in ids if i not in state["ids"]]
-            blocks.append(f"### Mail {uid.decode()}\nExposé-IDs: {', '.join(ids)}\n\n{text}\n")
+        state["ids"] += [i for i in ids if i not in state["ids"]]
+        blocks.append(f"### Mail {uid.decode()}\nExposé-IDs: {', '.join(ids)}\n\n{text}\n")
     imap.logout()
     with open(f"{WORK}/listings.txt", "w") as f:
         f.write("\n".join(blocks))
@@ -177,13 +179,16 @@ def send():
         smtp.send_message(msg)
     imap = login()
     imap.select("INBOX")
-    for folder, uids in ((DONE_FOLDER, state["done"]), (IGNORED_FOLDER, state["ignored"])):
-        if uids:
-            imap.create(folder)
-            imap.uid("MOVE", ",".join(uids), folder)
+    if state["done"]:
+        uids = ",".join(state["done"])
+        imap.uid("STORE", uids, "+FLAGS.SILENT", r"(\Deleted)")
+        imap.uid("EXPUNGE", uids)
+    if state["ignored"]:
+        imap.create(IGNORED_FOLDER)
+        imap.uid("MOVE", ",".join(state["ignored"]), IGNORED_FOLDER)
     imap.logout()
     scored = ", ".join(f"{n} {k}" for k, n in counts.items()) or "no listings"
-    print(f"send: digest sent ({scored}), {len(state['done'])} mails moved, {len(state['ignored'])} ignored")
+    print(f"send: digest sent ({scored}), {len(state['done'])} mails deleted, {len(state['ignored'])} ignored")
 
 
 if __name__ == "__main__":

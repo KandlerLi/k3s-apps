@@ -57,8 +57,9 @@ Stalwart account `immo` over IMAPS, keeps only DMARC-passing mails from the
 portal and writes their text with the expose IDs to `/work`. `claude` scores
 them with `claude -p --tools ""`, no tools at all, the answer on stdout.
 `send` mails a plain-text digest to the recipient, with links it builds
-from the IDs `fetch` found, then moves the mails to `Verarbeitet` (others
-to `Ignoriert`), so a failed run retries them next morning. Criteria and
+from the IDs `fetch` found, then deletes those alert mails for good and moves
+the rest (not genuine, or without a listing) to `Ignoriert`. A failed run
+deletes nothing and retries next morning. Criteria and
 recipient are keys of `k3s-apps/claude-code` (`immo_criteria`,
 `immo_recipient`), not in this public repo; change the criteria there and
 force-sync `claude-code-immo`. The prompt is `files/immo.md`. **Run now:**
