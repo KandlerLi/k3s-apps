@@ -57,8 +57,9 @@ Stalwart account `immo` over IMAPS, keeps only DMARC-passing mails from the
 portal and writes their text with the expose IDs to `/work`. `claude` scores
 them with `claude -p --tools ""`, no tools at all, the answer on stdout.
 `send` mails a plain-text digest to the recipient, with links it builds
-from the IDs `fetch` found, then moves the mails to `Verarbeitet` (others
-to `Ignoriert`), so a failed run retries them next morning. Criteria and
+from the IDs `fetch` found, then deletes those alert mails for good and moves
+the rest (not genuine, or without a listing) to `Ignoriert`. A failed run
+deletes nothing and retries next morning. Criteria and
 recipient are keys of `k3s-apps/claude-code` (`immo_criteria`,
 `immo_recipient`), not in this public repo; change the criteria there and
 force-sync `claude-code-immo`. The prompt is `files/immo.md`. **Run now:**
@@ -71,9 +72,8 @@ key through Stalwart's management API (`x:Account/set`, `x:AppPassword/set`
 with `accountId` of `immo`), no switch to the internal directory; the
 secrets-manager runbook `k3s-apps/claude-code.md` has the commands. Then the
 three keys, and the portal's saved searches pointed at `immo@jkandler.de`.
-The account's active Sieve script `forward-to-julian` (`redirect :copy` to
-`julian@jkandler.de`, then `keep`) sends Julian a copy of every mail; the job
-still reads the original.
+The account has no Sieve script: alert mails stay in its own inbox until the job
+deletes them, and Julian gets only the digest.
 
 `claude-code-tasks` (daily 07:00): the task digest (ADR 0038, task digest
 amendment). One Python container, no Claude: `files/tasks.py` reads open
