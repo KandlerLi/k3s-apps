@@ -156,7 +156,7 @@ fi
 
 # A new client's first pair: k3s-bootstrap starts reading it in its own PR, so nothing to apply yet.
 if { [ "${client}" = "argocd" ] || [ "${client}" = "argocd-platform" ]; } && [ -z "${new_client}" ]; then
-  k3s_bootstrap_dir="${repo_root}/../../bootstrap/k3s-bootstrap"
+  k3s_bootstrap_dir="${repo_root}/../k3s-bootstrap"
   [ -x "${k3s_bootstrap_dir}/scripts/roll-out.sh" ] || fail "expected KandlerLi/k3s-bootstrap at ${k3s_bootstrap_dir}, not found"
 
   echo "==> applying KandlerLi/k3s-bootstrap so Argo CD's own Secret picks up the new plaintext"
