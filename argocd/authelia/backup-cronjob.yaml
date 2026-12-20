@@ -1,4 +1,4 @@
-# Nightly copy of Authelia's SQLite database to the red HDD; its NFS PVC stays in modules/authelia.
+# Nightly copy of Authelia's SQLite database to the red HDD, then a check that the current storage key decrypts it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -9,7 +9,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 120
+      activeDeadlineSeconds: 240
       backoffLimit: 0
       completions: 1
       manualSelector: false
@@ -21,6 +21,52 @@ spec:
         spec:
           automountServiceAccountToken: false
           containers:
+          - command:
+            - sh
+            - -c
+            - |
+              set -eu
+              newest=$(ls /backup/authelia-db-*.sqlite3.gz | tail -1)
+              gunzip -c "$newest" > /tmp/db.sqlite3
+              printf 'storage:\n  local:\n    path: /tmp/db.sqlite3\n' > /tmp/configuration.yml
+              out=$(authelia storage encryption check --config /tmp/configuration.yml 2>&1) || true
+              echo "$newest: $out"
+              case "$out" in *SUCCESS*) ;; *) exit 1 ;; esac
+            env:
+            - name: AUTHELIA_STORAGE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: storage_encryption_key
+                  name: authelia-config
+            image: ghcr.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+            name: key-check
+            resources:
+              limits:
+                cpu: 250m
+                memory: 256Mi
+              requests:
+                cpu: 10m
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              privileged: false
+              readOnlyRootFilesystem: true
+              runAsGroup: 979
+              runAsNonRoot: true
+              runAsUser: 984
+            volumeMounts:
+            - mountPath: /backup
+              mountPropagation: None
+              name: authelia-backup
+              readOnly: true
+            - mountPath: /tmp
+              mountPropagation: None
+              name: tmp
+          enableServiceLinks: false
+          initContainers:
           - command:
             - python3
             - -c
@@ -87,7 +133,6 @@ spec:
             - mountPath: /tmp
               mountPropagation: None
               name: tmp
-          enableServiceLinks: true
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
