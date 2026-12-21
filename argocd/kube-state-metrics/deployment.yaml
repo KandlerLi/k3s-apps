@@ -18,7 +18,7 @@ spec:
       containers:
       - args:
         - --resources=cronjobs,daemonsets,deployments,jobs,namespaces,nodes,persistentvolumeclaims,persistentvolumes,pods,replicasets,services,statefulsets
-        image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:01171220c7c059afc85034ffe687bfe7249e41c0cc46fbe9a5128503ceee3016
+        image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:bf09d9eb888c7d1245005957b2749e8ae6418fc47c65c1ad0683ffc44752628f
         livenessProbe:
           httpGet:
             path: /healthz
