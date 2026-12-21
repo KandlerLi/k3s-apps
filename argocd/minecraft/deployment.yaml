@@ -31,7 +31,7 @@ spec:
         - sh
         - -c
         - head -c 32 /dev/urandom | base64 > /rcon/password
-        image: itzg/minecraft-server:2026.11.1-java25@sha256:0634ff76eee896c7e9760a35117d24fad394857d10bc8c1d9bc7f7ff7deef3c2
+        image: itzg/minecraft-server:2026.12.0-java25@sha256:a24eddcd8030a3d1debf24ab0a569203838481abf77bcf8225c9ee4254b066b1
         name: rcon-password
         resources:
           limits:
@@ -56,7 +56,7 @@ spec:
           value: /data
         - name: DEST_DIR
           value: /backups
-        image: itzg/mc-backup:2026.12.0@sha256:a5a96293373e8b45de0279fee3e1c64faa01f07fc6963d2dd9ce27168da62ce2
+        image: itzg/mc-backup:2026.12.3@sha256:2ab7e6fc9565ad99df4ab6fac512211188ac055c3d136c781ed30567b1e41ae6
         name: restore-backup
         resources:
           limits:
@@ -127,7 +127,7 @@ spec:
           value: /patches/geyser.json
         - name: TZ
           value: Europe/Berlin
-        image: itzg/minecraft-server:2026.11.1-java25@sha256:0634ff76eee896c7e9760a35117d24fad394857d10bc8c1d9bc7f7ff7deef3c2
+        image: itzg/minecraft-server:2026.12.0-java25@sha256:a24eddcd8030a3d1debf24ab0a569203838481abf77bcf8225c9ee4254b066b1
         livenessProbe:
           exec:
             command:
@@ -188,7 +188,7 @@ spec:
           value: /backups
         - name: TZ
           value: Europe/Berlin
-        image: itzg/mc-backup:2026.12.0@sha256:a5a96293373e8b45de0279fee3e1c64faa01f07fc6963d2dd9ce27168da62ce2
+        image: itzg/mc-backup:2026.12.3@sha256:2ab7e6fc9565ad99df4ab6fac512211188ac055c3d136c781ed30567b1e41ae6
         name: backup
         resources:
           limits:
