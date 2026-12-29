@@ -99,4 +99,5 @@ spec:
           - emptyDir: {}
             name: consume
   schedule: 15 4 * * *
+  suspend: true
   startingDeadlineSeconds: 300
