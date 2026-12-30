@@ -90,6 +90,5 @@ spec:
             persistentVolumeClaim:
               claimName: nextcloud-html
   schedule: 30 3 * * *
-  suspend: true
   startingDeadlineSeconds: 300
   timeZone: Etc/UTC
