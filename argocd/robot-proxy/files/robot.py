@@ -25,6 +25,8 @@ PING, PONG, COMMAND, ACK = 0, 1, 3, 4
 PRODUCT = 60008
 # The app asks for the map every second or two while it is open.
 MAP_POLL = "21011"
+# 21006 with mode "backcharge" only reports the state: it follows while the robot is already on its way.
+DOCK = "21012"
 MAX_FRAME = 1 << 20
 
 
@@ -298,9 +300,9 @@ class Robot:
             self.sequence,
             self.ack,
             {
-                "data": {"mode": "backcharge", "heartbeatSec": 60, "subMode": "smart"},
+                "data": {"cmd": "start"},
                 "extend": {"taskid": str(uuid.uuid4()), "usid": self.usid if app_session else secrets.token_hex(16)},
-                "infoType": "21006",
+                "infoType": DOCK,
                 "sn": self.sn,
             },
         )
@@ -389,7 +391,7 @@ def demo():
             robot.dock(app_session)
             ((kind, ack, body),) = frames(bytearray(injected.pop()))
             sent = decrypt(key, json.loads(body[16:])["data"])
-            assert sent["data"]["mode"] == "backcharge" and sent["sn"] == "SECRET"
+            assert sent["infoType"] == DOCK and sent["data"] == {"cmd": "start"} and sent["sn"] == "SECRET"
             assert (sent["extend"]["usid"] == "SESSION") == app_session
             assert int.from_bytes(body[:8]) > 7 << 40
             other = frame(ACK, b"ack:1")
