@@ -1,0 +1,16 @@
+# Disk alerts from smartd's journal lines on the homeserver (home-infra's monitoring role).
+groups:
+  - name: smartd
+    rules:
+      # smartd repeats a lasting problem at every 30-minute check, so 2h keeps the alert firing between checks.
+      - alert: DiskSmartProblem
+        expr: |
+          sum by (device) (
+            count_over_time({job="host-journal", syslog_identifier="smartd", level=~"crit|alert|emerg"}
+              | regexp "Device: (?P<device>/dev/\\w+)" [2h])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "SMART reports a problem with {{ or $labels.device \"a disk\" }} on the homeserver"
+          description: "Read smartd's lines with `journalctl -u smartmontools -p crit` and check the disk with `smartctl -a`; make sure the last backup succeeded before anything else."

@@ -18,5 +18,6 @@ configMapGenerator:
   - name: loki-rules
     files:
       - minecraft.yml
+      - smartd.yml
     options:
       disableNameSuffixHash: true
