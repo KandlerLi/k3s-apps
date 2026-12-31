@@ -31,18 +31,24 @@ def push_key(body):
 
 
 def push_servers(body):
-    """The push servers from a lookup answer, or [] if anything in it is not a public address on port 443."""
+    """The push servers on port 443, the only port let out, or [] if the answer has none or holds anything but addresses."""
     servers = []
-    for line in body.split():
-        host, _, port = line.partition(":")
+    for entry in re.split(r"[\s,;|]+", body.strip()):
+        host, _, port = entry.partition(":")
         try:
-            usable = ipaddress.ip_address(host).is_global and port == "443"
+            if not ipaddress.ip_address(host).is_global or not (port or "0").isdigit():
+                return []
         except ValueError:
-            usable = False
-        if not usable:
             return []
-        servers.append(host)
+        if port == "443":
+            servers.append(host)
     return servers
+
+
+def outline(body):
+    """An unexpected lookup answer without its addresses, to see why it didn't fit."""
+    text = re.sub(r"\d+\.\d+\.\d+\.\d+", "IP", body[:300])
+    return json.dumps(re.sub(r"\w{6,}", lambda m: f"<{len(m[0])}>", text))
 
 
 def frames(buffer):
@@ -139,9 +145,10 @@ class Robot:
             self.redirect_push(flow)
 
     def redirect_push(self, flow):
-        servers = push_servers(flow.response.get_text(strict=False))
+        answer = flow.response.get_text(strict=False)
+        servers = push_servers(answer)
         if not servers:
-            say("push servers: unexpected answer, passed on unchanged")
+            say(f"push servers: unexpected answer, passed on unchanged: {outline(answer)}")
             return
         if set(servers) != set(self.servers):
             self.servers = servers
@@ -216,8 +223,10 @@ def demo():
     assert push_key('{"errno": 0, "data": {"pushKey": "k"}}') == "k"
     assert push_key('{"errno": 1, "data": null}') is None and push_key("<html>") is None
     assert push_servers("8.8.8.8:443\n9.9.9.9:443\n") == ["8.8.8.8", "9.9.9.9"]
-    for odd in ("", "8.8.8.8", "8.8.8.8:80", "10.0.0.1:443", "8.8.8.8:443\n<html>"):
+    assert push_servers("8.8.8.8:80\r\n9.9.9.9:443") == ["9.9.9.9"]
+    for odd in ("", "8.8.8.8", "8.8.8.8:80", "10.0.0.1:443", "8.8.8.8:443\n<html>", "8.8.8.8:443:x"):
         assert push_servers(odd) == [], odd
+    assert outline("8.8.8.8:80\nid:ABCDEF123") == '"IP:80\\nid:<9>"'
 
     key = "0123456789abcdefREST"
     raw, pad = key[:16].encode(), PKCS7(128).padder()
