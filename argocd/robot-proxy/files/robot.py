@@ -123,7 +123,8 @@ def shape(value, name=""):
     if isinstance(value, str):
         if value[:1] in ("{", "["):
             try:
-                return shape(json.loads(value), name)
+                # Stays text, so that the log shows the difference to an object.
+                return json.dumps(shape(json.loads(value), name))
             except ValueError:
                 pass
         code = re.search("type|cmd|ctrl|mode|code|action|status", name, re.I) and re.fullmatch(r"\w{1,16}", value)
@@ -300,7 +301,8 @@ class Robot:
             self.sequence,
             self.ack,
             {
-                "data": {"cmd": "start"},
+                # Text, not an object: the robot acknowledges an object but ignores it.
+                "data": json.dumps({"cmd": "start"}, separators=(",", ":")),
                 "extend": {"taskid": str(uuid.uuid4()), "usid": self.usid if app_session else secrets.token_hex(16)},
                 "infoType": DOCK,
                 "sn": self.sn,
@@ -391,7 +393,7 @@ def demo():
             robot.dock(app_session)
             ((kind, ack, body),) = frames(bytearray(injected.pop()))
             sent = decrypt(key, json.loads(body[16:])["data"])
-            assert sent["infoType"] == DOCK and sent["data"] == {"cmd": "start"} and sent["sn"] == "SECRET"
+            assert sent["infoType"] == DOCK and sent["data"] == '{"cmd":"start"}' and sent["sn"] == "SECRET"
             assert (sent["extend"]["usid"] == "SESSION") == app_session
             assert int.from_bytes(body[:8]) > 7 << 40
             other = frame(ACK, b"ack:1")
