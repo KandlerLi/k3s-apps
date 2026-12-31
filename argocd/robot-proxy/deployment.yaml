@@ -9,7 +9,7 @@ spec:
   selector:
     matchLabels:
       app: robot-proxy
-  # The robot's key lives in one process, so never two at once.
+  # One process owns the robot's channel and the state file, so never two at once.
   strategy:
     type: Recreate
   template:
@@ -25,6 +25,8 @@ spec:
         # Robot: TLS ends here. The robot accepts mitmproxy's own certificate.
         - --mode=reverse:https://q.smart.360.cn@8443
         - --mode=reverse:https://mdm.openapi.360.cn@8444
+        # Robot: the push channel, plain TCP; the addon sets the real server.
+        - --mode=reverse:tcp://push.invalid:443@8445
         # Rest of the LAN (the vendor app): passed on without decrypting.
         - --mode=reverse:tcp://q.smart.360.cn:443@9443
         - --mode=reverse:tcp://mdm.openapi.360.cn:443@9444
@@ -47,6 +49,8 @@ spec:
           name: robot-api
         - containerPort: 8444
           name: robot-lookup
+        - containerPort: 8445
+          name: robot-push
         - containerPort: 9443
           name: app-api
         - containerPort: 9444
@@ -73,6 +77,8 @@ spec:
         - mountPath: /addon
           name: addon
           readOnly: true
+        - mountPath: /data
+          name: data
         - mountPath: /tmp
           name: tmp
       # Public DNS: Blocky answers the vendor's names with Traefik, which would loop back here.
@@ -91,6 +97,10 @@ spec:
       - configMap:
           name: robot-proxy
         name: addon
+      # The robot's key: it registers only after its own restart, not after the proxy's.
+      - name: data
+        persistentVolumeClaim:
+          claimName: robot-proxy-data
       - emptyDir:
           sizeLimit: 64Mi
         name: tmp

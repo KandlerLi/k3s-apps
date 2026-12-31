@@ -1,0 +1,15 @@
+# The robot's command key and its push servers (dynamic local-path); Argo CD never prunes or deletes it. No backup: a robot restart renews it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: robot-proxy-data
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Mi
+  storageClassName: local-path
