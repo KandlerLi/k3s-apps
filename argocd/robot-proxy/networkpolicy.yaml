@@ -32,6 +32,8 @@ spec:
         matchLabels:
           app: ingress
     ports:
+    - port: 8080
+      protocol: TCP
     - port: 8443
       protocol: TCP
     - port: 8444

@@ -111,6 +111,16 @@ routes:
     # Traefik sends wss on websocket upgrades; Euro-Office then builds http:// download links from that socket (mixed content).
     request_headers:
       X-Forwarded-Proto: https
+  # The robot vacuum's control page (ADR 0043), served by its proxy.
+  robot:
+    rule: Host(`robot.jkandler.de`)
+    url: http://robot-proxy-svc:80
+    forward_auth: true
+    # Per minute; an open page asks for the state every three seconds.
+    rate_limit:
+      average: 120
+      burst: 60
+    max_body_bytes: 16384
   stalwart:
     rule: Host(`stalwart.jkandler.de`)
     priority: 10

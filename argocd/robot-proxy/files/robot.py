@@ -1,33 +1,34 @@
-"""mitmproxy addon between the robot vacuum and its cloud, ADR 0043: relays the push channel, logs its commands.
+"""mitmproxy addon between the robot vacuum and its cloud, ADR 0043: relays the push channel, adds the control page's commands."""
 
-Test for step 3: SIGUSR1 sends the robot to its dock with made-up IDs, SIGUSR2 with the app's last session ID.
-"""
-
-import asyncio
 import base64
 import ipaddress
 import json
 import os
 import re
 import secrets
-import signal
 import time
 import uuid
+from urllib.parse import parse_qs
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
 
 STATE = "/data/state.json"
 PUSH_PORT = 8445
+PAGE_PORT = 8080
 # The address the robot already reaches this proxy by; it refuses private ones.
 PUSH_ADDRESS = "203.0.113.10:443"
 PING, PONG, COMMAND, ACK = 0, 1, 3, 4
 PRODUCT = 60008
 # The app asks for the map every second or two while it is open.
 MAP_POLL = "21011"
-# 21006 with mode "backcharge" only reports the state: it follows while the robot is already on its way.
-DOCK = "21012"
+START, PAUSE, DOCK = "26100", "21017", "21012"
+# Only reports the state that the app shows, up to half a minute late.
+APP_STATE = "21006"
+# The cloud's sequence numbers: 2^21 per millisecond since this many milliseconds before 1970 (measured, ADR 0043).
+SEQUENCE_OFFSET = 1360272991728
 MAX_FRAME = 1 << 20
+CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
 def say(text):
@@ -110,6 +111,34 @@ def command_frame(key, sequence, ack, value):
     return frame(COMMAND, ack) + len(body).to_bytes(4) + body
 
 
+def sequence_at(seconds):
+    return (int(seconds * 1000) + SEQUENCE_OFFSET) << 21
+
+
+def content(name):
+    """infoType and data of a control page command. The robot wants data as text, except for a start."""
+    if name == "start":
+        return START, {"cleanid": secrets.token_hex(14), "cmd": "start", "mapId": 0, "mapUrl": ""}
+    info, cmd = {"pause": (PAUSE, "pause"), "continue": (PAUSE, "continue"), "dock": (DOCK, "start")}[name]
+    return info, json.dumps({"cmd": cmd}, separators=(",", ":"))
+
+
+def find(value, name):
+    """The first text called name, at any depth and inside JSON kept as text."""
+    if isinstance(value, str) and value[:1] in ("{", "["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        if isinstance(value.get(name), str) and re.fullmatch(r"\w{1,16}", value[name]):
+            return value[name]
+        value = list(value.values())
+    if isinstance(value, list):
+        return next((hit for hit in (find(v, name) for v in value) if hit), None)
+    return None
+
+
 def frame(kind, header):
     return b"\0\5" + kind.to_bytes(2) + len(header).to_bytes(2) + header
 
@@ -137,8 +166,12 @@ def shape(value, name=""):
 class Robot:
     def __init__(self, state=STATE):
         self.path, self.key, self.servers, self.sn = state, None, [], None
-        # The app's last session ID and the cloud's last sequence number: memory only.
-        self.usid, self.sequence = None, 0
+        # The last sequence number seen or used.
+        self.sequence = 0
+        # What the robot is doing, since when we know, and whether it said so itself.
+        self.mode, self.reported, self.own_report = None, None, False
+        # Message types whose shape is logged already, and how many replies to our own command are still to be logged.
+        self.seen, self.replies = set(), 0
         # The open push channel, and our own command: its frame, its acknowledgement, when it left.
         self.push, self.outgoing, self.ack, self.sent = None, None, None, 0
         try:
@@ -165,11 +198,61 @@ class Robot:
         if data.context.client.proxy_mode.scheme == "tcp":
             data.ignore_connection = True
 
+    def request(self, flow):
+        if flow.client_conn.sockname[1] != PAGE_PORT:
+            return
+        from mitmproxy import http
+
+        # Always answered here: nothing on this port may go anywhere else.
+        status, kind, body = self.page(flow.request.method, flow.request.path, flow.request.headers.get("sec-fetch-site"))
+        flow.response = http.Response.make(status, body, {"Content-Type": kind, "Cache-Control": "no-store", "Content-Security-Policy": CSP})
+
+    def page(self, method, path, site):
+        if (method, path) == ("GET", "/"):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")) as f:
+                return 200, "text/html; charset=utf-8", f.read()
+        if (method, path) == ("GET", "/state"):
+            age = None if self.reported is None else int(time.time() - self.reported)
+            return 200, "application/json", json.dumps({"mode": self.mode, "age": age, "missing": self.missing()})
+        name = path.removeprefix("/command/")
+        if method != "POST" or name not in ("start", "pause", "continue", "dock"):
+            return 404, "text/plain", "not found"
+        # Another site could make a signed-in browser send this.
+        if site != "same-origin":
+            return 403, "text/plain", "only from the control page"
+        return (200, "text/plain", "sent") if self.send(name) else (503, "text/plain", "not sent")
+
+    def report(self, path, text):
+        """The robot's own messages to the cloud: a form whose field data is JSON."""
+        try:
+            data = json.loads(parse_qs(text)["data"][0])
+        except (KeyError, ValueError):
+            data = None
+        kind = (path, find(data, "infoType"))
+        if path == "/clean/cmd/response" and self.replies:
+            self.replies -= 1
+            say(f"after own command: {json.dumps(shape(data))[:600]}")
+        elif kind not in self.seen and len(self.seen) < 30:
+            self.seen.add(kind)
+            say(f"first {path}: {json.dumps(shape(data))[:600]}")
+        if path == "/clean/dev/event" and (mode := find(data, "mode")):
+            self.set_mode(mode, True)
+
+    def set_mode(self, mode, own):
+        if own or not self.own_report:
+            if mode != self.mode:
+                say(f"state: {mode}")
+            self.mode, self.reported, self.own_report = mode, time.time(), own
+
     def response(self, flow):
+        if flow.client_conn.sockname[1] == PAGE_PORT:
+            return
         # Paths only: queries and bodies carry the robot's identifiers.
         path = flow.request.path.split("?")[0]
         say(f"{flow.request.method} {flow.request.host}{path} -> {flow.response.status_code}")
-        if path == "/clean/dev/register":
+        if path in ("/clean/dev/event", "/clean/cmd/response"):
+            self.report(path, flow.request.get_text(strict=False) or "")
+        elif path == "/clean/dev/register":
             key = push_key(flow.response.get_text(strict=False))
             say(f"registration: key {'missing' if key is None else 'unchanged' if key == self.key else 'new'}")
             if key and key != self.key:
@@ -263,52 +346,38 @@ class Robot:
                 data = decrypt(self.key, data)
             if data.get("infoType") != MAP_POLL:
                 say(f"command: {json.dumps(shape(data))}")
-            self.usid = data.get("extend", {}).get("usid") or self.usid
+            if data.get("infoType") == APP_STATE and (mode := find(data, "mode")):
+                self.set_mode(mode, False)
+            if data.get("infoType") == START and isinstance(data["data"], dict):
+                # Its pattern only, to see what a start of our own has to look like.
+                pattern = str(data["data"].get("cleanid")).replace(data["sn"], "SN")
+                say(f"cleanid pattern: {re.sub('[a-zA-Z]', 'a', re.sub('[0-9]', '9', pattern))}")
             if data.get("sn") and data["sn"] != self.sn:
                 self.sn = data["sn"]
                 self.save()
         except Exception as e:
             say(f"command: not readable, {type(e).__name__}")
 
-    def running(self):
-        loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGUSR1, self.dock, False)
-        loop.add_signal_handler(signal.SIGUSR2, self.dock, True)
+    def missing(self):
+        known = {"key": self.key, "serial number": self.sn, "connection to the robot": self.push}
+        return [name for name, value in known.items() if not value]
 
-    def done(self):
-        loop = asyncio.get_running_loop()
-        loop.remove_signal_handler(signal.SIGUSR1)
-        loop.remove_signal_handler(signal.SIGUSR2)
-
-    def dock(self, app_session):
-        known = {
-            "key": self.key,
-            "serial number": self.sn,
-            "sequence number": self.sequence,
-            "push channel": self.push,
-            "app session": self.usid or not app_session,
-        }
-        missing = [name for name, value in known.items() if not value]
-        if missing or self.outgoing:
-            say(f"own command: not sent, {'missing: ' + ', '.join(missing) if missing else 'another one is waiting'}")
-            return
-        say(f"own command: dock, {'app session' if app_session else 'made-up session'}")
-        self.ack = f"ack:{secrets.randbelow(90000) + 10000}".encode()
-        # The cloud's numbers grow with the clock, so its next command still comes after ours.
-        self.sequence += 1
+    def send(self, name):
+        if self.missing() or self.outgoing:
+            say(f"own command: {name} not sent, {'missing: ' + ', '.join(self.missing()) if self.missing() else 'another one is waiting'}")
+            return False
+        say(f"own command: {name}")
+        self.ack, self.replies = f"ack:{secrets.randbelow(90000) + 10000}".encode(), 2
+        # Like the cloud's own numbers, so that its next command still comes after ours.
+        self.sequence = max(self.sequence + 1, sequence_at(time.time()))
+        info, data = content(name)
+        # The robot doesn't check these two IDs.
+        extend = {"taskid": str(uuid.uuid4()), "usid": secrets.token_hex(16)}
         self.outgoing = command_frame(
-            self.key,
-            self.sequence,
-            self.ack,
-            {
-                # Text, not an object: the robot acknowledges an object but ignores it.
-                "data": json.dumps({"cmd": "start"}, separators=(",", ":")),
-                "extend": {"taskid": str(uuid.uuid4()), "usid": self.usid if app_session else secrets.token_hex(16)},
-                "infoType": DOCK,
-                "sn": self.sn,
-            },
+            self.key, self.sequence, self.ack, {"data": data, "extend": extend, "infoType": info, "sn": self.sn}
         )
         self.inject(self.push, self.outgoing)
+        return True
 
     def inject(self, flow, content):
         from mitmproxy import ctx
@@ -377,8 +446,7 @@ def demo():
 
         robot.inject = lambda flow, content: injected.append(relay(False, content))
         injected = []
-        robot.dock(False)
-        assert "missing: key, serial number" in lines[-1] and not injected
+        assert not robot.send("dock") and "missing: key, serial number" in lines[-1] and not injected
         assert relay(False, command) == command and lines[-1] == "command: not readable, no key"
 
         robot.key, robot.servers = key, ["8.8.8.8"]
@@ -389,28 +457,54 @@ def demo():
         assert (again.key, again.servers, again.sn) == (key, ["8.8.8.8"], "SECRET")
 
         # Between two cloud commands it leaves at once, and only its own acknowledgement is held back.
-        for app_session in (False, True):
-            robot.dock(app_session)
+        for name, info, data in (("dock", DOCK, '{"cmd":"start"}'), ("pause", PAUSE, '{"cmd":"pause"}'), ("start", START, None)):
+            assert robot.page("POST", f"/command/{name}", "same-origin")[0] == 200
             ((kind, ack, body),) = frames(bytearray(injected.pop()))
             sent = decrypt(key, json.loads(body[16:])["data"])
-            assert sent["infoType"] == DOCK and sent["data"] == '{"cmd":"start"}' and sent["sn"] == "SECRET"
-            assert (sent["extend"]["usid"] == "SESSION") == app_session
+            assert sent["infoType"] == info and sent["sn"] == "SECRET"
+            assert sent["data"] == data if data else len(sent["data"]["cleanid"]) == 28
             assert int.from_bytes(body[:8]) > 7 << 40
             other = frame(ACK, b"ack:1")
             assert relay(True, other + frame(ACK, ack)) == other and "acknowledged" in lines[-1]
+        # A number seen in a capture, and when.
+        assert abs((sequence_at(1798733348) - (0x5BF06E6C << 32)) >> 21) < 5000
+
+        # Only the page itself may send commands, and nothing else is served.
+        for method, path, site, status in (
+            ("POST", "/command/dock", "cross-site", 403),
+            ("POST", "/command/dock", "same-site", 403),
+            ("POST", "/command/dock", None, 403),
+            ("GET", "/command/dock", "same-origin", 404),
+            ("POST", "/command/explode", "same-origin", 404),
+            ("GET", "/robot.py", "same-origin", 404),
+            ("GET", "/../data/state.json", "same-origin", 404),
+        ):
+            assert robot.page(method, path, site)[0] == status, path
+        assert not injected and "Return to dock" in robot.page("GET", "/", None)[2]
+
+        # The robot's own word on its state beats the app's.
+        def state():
+            return json.loads(robot.page("GET", "/state", None)[2])
+
+        assert state() == {"mode": None, "age": None, "missing": []}
+        robot.set_mode("charge", False)
+        robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
+        robot.set_mode("charge", False)
+        assert state()["mode"] == "sweep"
+        for odd in ("", "data=", "data=[1]", "data=null", "junk"):
+            robot.report("/clean/dev/event", odd)
+        assert state()["mode"] == "sweep" and not re.search("SECRET", " ".join(lines))
 
         # In the middle of one it waits for the end.
         relay(False, command[:50])
-        robot.dock(False)
-        assert injected.pop() == b"" and robot.outgoing
+        assert robot.send("dock") and injected.pop() == b"" and robot.outgoing
         rest = relay(False, command[50:])
         assert rest.startswith(command[50:]) and len(frames(bytearray(command[:50] + rest))) == 2 and not robot.outgoing
 
         robot.key = "another key 1234"
         assert relay(False, command) == command and "not readable" in lines[-1]
         relay(False, b"junk junk")
-        robot.dock(False)
-        assert "missing: push channel" in lines[-1]
+        assert not robot.send("dock") and "missing: connection to the robot" in lines[-1]
 
 
 if __name__ == "__main__":
