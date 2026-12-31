@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot vacuum</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* Colors follow argocd/landing-page/files/style.css. */
+    :root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --muted: #5a5a5a; --accent: #5f4b8b; --border: #e2e2e2; --card: #f7f7f8; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #14161a; --fg: #eaeaea; --muted: #a3a3a3; --accent: #a695d6; --border: #2a2d33; --card: #1c1f24; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+    main { max-width: 28rem; margin: 0 auto; padding: 2rem 1.5rem; }
+    h1 { margin: 0 0 1rem; font-size: 1.5rem; }
+    section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+    p { margin: 0; }
+    #mode { font-size: 1.6rem; font-weight: 600; color: var(--accent); }
+    #detail, #result { color: var(--muted); font-size: .95rem; }
+    #result { min-height: 1.6em; }
+    .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
+    button { min-height: 4rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
+    button:hover, button:focus-visible { border-color: var(--accent); color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Robot vacuum</h1>
+    <section aria-live="polite">
+      <p id="mode">…</p>
+      <p id="detail"></p>
+    </section>
+    <div class="buttons">
+      <button data-command="start" disabled>Start</button>
+      <button data-command="pause" disabled>Pause</button>
+      <button data-command="continue" disabled>Continue</button>
+      <button data-command="dock" disabled>Return to dock</button>
+    </div>
+    <p id="result" role="status"></p>
+  </main>
+  <script>
+    const names = { sweep: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
+    const byId = (id) => document.getElementById(id);
+    const buttons = [...document.querySelectorAll("button")];
+
+    function show(mode, detail, usable) {
+      byId("mode").textContent = mode;
+      byId("detail").textContent = detail;
+      for (const button of buttons) button.disabled = !usable;
+    }
+
+    async function refresh() {
+      try {
+        // Without a session Authelia redirects to its own host; that must end here, not in a CORS error.
+        const answer = await fetch("state", { redirect: "manual", cache: "no-store" });
+        if (answer.type === "opaqueredirect" || answer.status === 401) return show("Signed out", "Reload the page to sign in again.", false);
+        if (!answer.ok) throw new Error();
+        const state = await answer.json();
+        if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
+        const age = state.age === null ? "The robot has not reported a state yet." : `Reported ${state.age < 90 ? state.age + " s" : Math.round(state.age / 60) + " min"} ago.`;
+        show(state.mode ? names[state.mode] ?? state.mode : "State unknown", age, true);
+      } catch {
+        show("Proxy not reachable", "The robot can't be controlled right now.", false);
+      }
+    }
+
+    for (const button of buttons) button.addEventListener("click", async () => {
+      byId("result").textContent = `${button.textContent}: sending …`;
+      try {
+        const answer = await fetch(`command/${button.dataset.command}`, { method: "POST", redirect: "manual" });
+        // The robot acknowledges commands that it then ignores, so only the state above tells whether it worked.
+        byId("result").textContent = `${button.textContent}: ${answer.ok ? "sent" : "not sent"}`;
+      } catch {
+        byId("result").textContent = `${button.textContent}: not sent`;
+      }
+      setTimeout(refresh, 1000);
+    });
+
+    refresh();
+    setInterval(() => document.hidden || refresh(), 3000);
+  </script>
+</body>
+</html>

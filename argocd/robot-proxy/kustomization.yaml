@@ -12,6 +12,7 @@ resources:
 configMapGenerator:
   - name: robot-proxy
     files:
+      - files/page.html
       - files/robot.py
     options:
       # The apps Argo CD's Role names the ConfigMap.

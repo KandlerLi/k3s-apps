@@ -11,6 +11,9 @@ spec:
     port: 8444
   - name: robot-push
     port: 8445
+  - name: page
+    port: 80
+    targetPort: 8080
   - name: app-api
     port: 9443
   - name: app-lookup

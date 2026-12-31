@@ -30,6 +30,8 @@ spec:
         # Rest of the LAN (the vendor app): passed on without decrypting.
         - --mode=reverse:tcp://q.smart.360.cn:443@9443
         - --mode=reverse:tcp://mdm.openapi.360.cn:443@9444
+        # The control page; the addon answers every request itself, and this upstream doesn't exist.
+        - --mode=reverse:http://page.invalid:80@8080
         - --set=keep_host_header=true
         # Lazy: a probe's bare TCP connect must not open a connection to the cloud.
         - --set=connection_strategy=lazy
@@ -51,6 +53,8 @@ spec:
           name: robot-lookup
         - containerPort: 8445
           name: robot-push
+        - containerPort: 8080
+          name: page
         - containerPort: 9443
           name: app-api
         - containerPort: 9444
