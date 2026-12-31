@@ -33,5 +33,5 @@
   {{- $_ := set $middlewares (printf "%s-chain" $name) (dict "chain" (dict "middlewares" $chain)) }}
 {{- end }}
 {{- $fixed := .Files.Get "files/fixed-routes.yml" | fromYaml }}
-{{- toYaml (dict "http" (dict "routers" (merge $routers $fixed.routers) "services" (merge $services $fixed.services) "middlewares" (merge $middlewares $fixed.middlewares))) }}
+{{- toYaml (dict "http" (dict "routers" (merge $routers $fixed.routers) "services" (merge $services $fixed.services) "middlewares" (merge $middlewares $fixed.middlewares)) "tcp" (.Files.Get "files/tcp-routes.yml" | fromYaml)) }}
 {{- end -}}

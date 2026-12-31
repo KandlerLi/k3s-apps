@@ -1,0 +1,96 @@
+# Proxy between the robot vacuum and its vendor cloud (ADR 0043), reached through Traefik's TCP routes in argocd/ingress.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: robot-proxy
+  namespace: apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: robot-proxy
+  # The robot's key lives in one process, so never two at once.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: robot-proxy
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - command:
+        - mitmdump
+        args:
+        # Robot: TLS ends here. The robot accepts mitmproxy's own certificate.
+        - --mode=reverse:https://q.smart.360.cn@8443
+        - --mode=reverse:https://mdm.openapi.360.cn@8444
+        # Rest of the LAN (the vendor app): passed on without decrypting.
+        - --mode=reverse:tcp://q.smart.360.cn:443@9443
+        - --mode=reverse:tcp://mdm.openapi.360.cn:443@9444
+        - --set=keep_host_header=true
+        # Lazy: a probe's bare TCP connect must not open a connection to the cloud.
+        - --set=connection_strategy=lazy
+        - --set=confdir=/tmp/mitmproxy
+        - --set=flow_detail=0
+        - --set=termlog_verbosity=error
+        - --scripts=/addon/robot.py
+        image: mitmproxy/mitmproxy:12.2.1@sha256:743b6cdc817211d64bc269f5defacca8d14e76e647fc474e5c7244dbcb645141
+        livenessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          tcpSocket:
+            port: 8443
+        name: robot-proxy
+        ports:
+        - containerPort: 8443
+          name: robot-api
+        - containerPort: 8444
+          name: robot-lookup
+        - containerPort: 9443
+          name: app-api
+        - containerPort: 9444
+          name: app-lookup
+        readinessProbe:
+          tcpSocket:
+            port: 8443
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 96Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+        volumeMounts:
+        - mountPath: /addon
+          name: addon
+          readOnly: true
+        - mountPath: /tmp
+          name: tmp
+      # Public DNS: Blocky answers the vendor's names with Traefik, which would loop back here.
+      dnsConfig:
+        nameservers:
+        - 1.1.1.1
+        - 9.9.9.9
+      dnsPolicy: None
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      # A whole-directory mount: it updates in place, and mitmproxy reloads a changed addon itself.
+      - configMap:
+          name: robot-proxy
+        name: addon
+      - emptyDir:
+          sizeLimit: 64Mi
+        name: tmp

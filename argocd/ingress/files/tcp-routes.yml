@@ -1,0 +1,32 @@
+# The robot vacuum's cloud names, which Blocky points here (ADR 0043). No forward-auth (reviewed exception): the robot and
+# the vendor app can't log in, so every rule admits LAN client IPs only.
+routers:
+  robot-api:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.24`) && HostSNI(`q.smart.360.cn`)
+    priority: 100
+    service: robot-api
+    tls: {passthrough: true}
+  robot-lookup:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.24`) && HostSNI(`mdm.openapi.360.cn`)
+    priority: 100
+    service: robot-lookup
+    tls: {passthrough: true}
+  robot-app-api:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.0/24`) && HostSNI(`q.smart.360.cn`)
+    priority: 10
+    service: robot-app-api
+    tls: {passthrough: true}
+  robot-app-lookup:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.0/24`) && HostSNI(`mdm.openapi.360.cn`)
+    priority: 10
+    service: robot-app-lookup
+    tls: {passthrough: true}
+services:
+  robot-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:8443"}]}}
+  robot-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:8444"}]}}
+  robot-app-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:9443"}]}}
+  robot-app-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:9444"}]}}
