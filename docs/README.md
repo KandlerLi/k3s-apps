@@ -180,6 +180,11 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Logs show paths, whether a key arrived, and each command's codes and shape,
   never the key or identifiers. Self-check: `python argocd/robot-proxy/files/robot.py`
   in the mitmproxy image.
+  Test for sending own commands: `kubectl -n apps exec deploy/robot-proxy -- sh
+  -c 'kill -USR1 1'` sends the robot to its dock with a made-up session ID,
+  `-USR2` with the vendor app's last one. Both need one command from the app
+  since the last start of the proxy or change of its script, and log what is
+  missing otherwise. The robot's acknowledgement is logged and not passed on.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and
