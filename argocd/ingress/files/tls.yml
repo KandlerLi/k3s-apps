@@ -1,0 +1,6 @@
+# Certificate for names no router has one for: the robot vacuum's cloud names (tcp-routes.yml) need a publicly trusted one.
+stores:
+  default:
+    defaultGeneratedCert:
+      resolver: letsencrypt
+      domain: {main: jkandler.de}
