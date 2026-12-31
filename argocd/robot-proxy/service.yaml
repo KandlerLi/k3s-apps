@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: robot-proxy-svc
+  namespace: apps
+spec:
+  ports:
+  - name: robot-api
+    port: 8443
+  - name: robot-lookup
+    port: 8444
+  - name: app-api
+    port: 9443
+  - name: app-lookup
+    port: 9444
+  selector:
+    app: robot-proxy

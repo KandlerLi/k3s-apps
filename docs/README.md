@@ -168,6 +168,12 @@ in `k3s-bootstrap`'s `argocd.tf`.
   each scrape of job `speedtest` may run the Ookla speedtest CLI, capped
   at one test an hour by `SPEEDTEST_CACHE_FOR`. Grafana dashboard
   "Internet".
+- `argocd/robot-proxy/` -- mitmproxy between the robot vacuum and its vendor
+  cloud (home-infra-docs ADR 0043), so far only passing traffic through.
+  Reached by Traefik's TCP routes in `argocd/ingress/files/tcp-routes.yml`,
+  which match LAN client IPs and the vendor's names that Blocky points here.
+  The robot's TLS ends at the proxy; the vendor app's is passed on untouched.
+  Logs show paths and whether a key arrived, never the key or identifiers.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and
