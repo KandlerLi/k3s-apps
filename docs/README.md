@@ -160,7 +160,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   (ADR 0035, switched 2026-12). Prometheus scrapes the host's exporters on
   `192.168.101.1` and sends alerts to `alertmanager-svc`; its rules are
   `argocd/prometheus/alert_rules.yml`. Loki's ruler evaluates the
-  Minecraft login rules (`argocd/loki/minecraft.yml`, ADR 0036). Both keep
+  Minecraft login rules (`argocd/loki/minecraft.yml`, ADR 0036) and the
+  homeserver's disk alert (`argocd/loki/smartd.yml`). Both keep
   their data on Retain PVs from `k3s-bootstrap`; Prometheus reloads its
   ConfigMaps itself, Loki needs `kubectl -n monitoring rollout restart
   deployment loki`.
