@@ -79,10 +79,13 @@ in `k3s-bootstrap`'s `argocd.tf`.
   directly to `192.168.101.10:9093`) rather than a ClusterIP +
   Ingress, since this isn't a browser-facing app and needs a plain
   `IP:port` target (ClusterIP since 2026-12-04: with the host
-  Prometheus gone, only in-cluster clients remain). Alertmanager itself keeps reaching the ntfy relay,
-  which stays on the homeserver, over the additive
-  `monitoring_ntfy_relay_k3s_bind_address` listener `home-infra`'s
-  `monitoring` role now exposes. No PVC (confirmed with Julian first,
+  Prometheus gone, only in-cluster clients remain). It posts to
+  ntfy.sh directly: ntfy renders the push from Go templates in the
+  webhook's `X-Template`/`X-Title`/`X-Message`/`X-Priority` headers
+  (`argocd/alertmanager/externalsecret.yaml`), so severity still sets the
+  priority. `max_alerts` and the shortened summaries keep a push under
+  ntfy's 4 KiB limit, above which it rejects the message; email always has
+  the full text. No PVC (confirmed with Julian first,
   same question already asked for Grafana) -- its own `/alertmanager`
   data is active silences and a notification-dedup log, not real
   history. Resourced off real `docker stats` (0.77% of one core,
@@ -95,9 +98,7 @@ in `k3s-bootstrap`'s `argocd.tf`.
   over (ruling out double-firing during the cutover, the risk a
   simultaneous old-and-new target would have carried); Prometheus's
   own `/api/v1/alertmanagers` then confirmed exactly this target,
-  healthy, once switched. `home-infra`'s `monitoring` role is
-  reshaped down to just the ntfy relay it still runs -- unlike
-  Grafana, Alertmanager left no host prerequisites behind either.
+  healthy, once switched.
 - `github_runner` (now `k3s-bootstrap`'s `modules/github_runner/`) -- Phase B of moving `github_runner` to k3s
   (a much bigger arc than the other migrations here: real production
   CI for 6 repositories, `home-infra` itself included, so the old

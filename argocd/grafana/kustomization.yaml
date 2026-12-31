@@ -22,7 +22,6 @@ configMapGenerator:
       - dashboards/backups.json
       - dashboards/blocky.json
       - dashboards/blocky-postgres.json
-      - dashboards/github-runners.json
     options:
       # Static name: Argo CD may change only named objects, see k3s-bootstrap's argocd.tf.
       disableNameSuffixHash: true
