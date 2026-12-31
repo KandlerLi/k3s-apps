@@ -3,7 +3,7 @@
 
 Usage: scripts/grafana-dashboards.py [dashboards-dir]  (default: argocd/grafana/dashboards, rewritten in place)
 Generated from scratch: overview, node-resources (Resources), k8s-workloads, service-reachability (Services & certificates), internet.
-Kept and normalised (title, tags, links, refresh, collapsed rows): backups, blocky, blocky-postgres, github-runners;
+Kept and normalised (title, tags, links, refresh, collapsed rows): backups, blocky, blocky-postgres;
 edit those in Grafana's JSON as before, then rerun this script. Every query was run against Prometheus when it was written.
 """
 import json
@@ -402,9 +402,8 @@ b.add(stat("Up since", [tgt('time() - node_boot_time_seconds{job="node_exporter"
 b.add(updown("Infrastructure", [
     tgt('up{job="node_exporter"}', "A", "homeserver"),
     tgt('kube_node_status_condition{condition="Ready", status="true"}', "B", "{{node}}"),
-    tgt('min(up)', "D", "monitoring targets"),
-    tgt('sum(github_runners{state="offline"}) == bool 0', "E", "CI runners")],
-    "Homeserver and nodes up, every scrape target up, no offline runner.", link("Resources", RES_UID)), 0, 24, 4,
+    tgt('min(up)', "D", "monitoring targets")],
+    "Homeserver and nodes up, every scrape target up.", link("Resources", RES_UID)), 0, 24, 4,
     newline=True)
 b.add(updown("Public services", [tgt(SERVICE % "probe_success", "A", "{{service}}")], "blackbox probes.",
              link("Services & certificates", SVC_UID)), 0, 24, 4, newline=True)
@@ -493,8 +492,6 @@ for p in bp["panels"]:
     if p.get("title") == "Client Actvity":
         p["title"] = "Client activity"
 outputs["blocky-postgres.json"] = bp
-outputs["github-runners.json"] = polish("github-runners.json", "CI – GitHub runners",
-                                        "Self-hosted GitHub Actions runners (ARC) on k3s-node-2: Pods, GitHub's view, activity, node load.")
 
 OUT.mkdir(parents=True, exist_ok=True)
 for name, d in outputs.items():

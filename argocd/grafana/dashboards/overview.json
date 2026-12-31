@@ -341,7 +341,7 @@
     {
       "type": "stat",
       "title": "Infrastructure",
-      "description": "Homeserver and nodes up, every scrape target up, no offline runner.",
+      "description": "Homeserver and nodes up, every scrape target up.",
       "targets": [
         {
           "datasource": {
@@ -369,15 +369,6 @@
           "expr": "min(up)",
           "refId": "D",
           "legendFormat": "monitoring targets"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(github_runners{state=\"offline\"}) == bool 0",
-          "refId": "E",
-          "legendFormat": "CI runners"
         }
       ],
       "fieldConfig": {

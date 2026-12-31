@@ -55,11 +55,6 @@ scrape_configs:
       - targets:
           - kube-state-metrics-svc.monitoring.svc.cluster.local:8080
 
-  - job_name: github_runner_exporter
-    static_configs:
-      - targets:
-          - 192.168.101.1:9097
-
   # The projected token of ServiceAccount prometheus (k3s-bootstrap's rbac/prometheus.yaml): nodes/metrics only.
   - job_name: k3s_kubelet_cadvisor
     scheme: https

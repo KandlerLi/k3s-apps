@@ -1,4 +1,4 @@
-# Online SQLite snapshot to the red HDD (ADR 0039), the destination from home-infra's vikunja_backup role.
+# Online SQLite snapshot to the red HDD (ADR 0039), the destination from home-infra's nfs_accounts role.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

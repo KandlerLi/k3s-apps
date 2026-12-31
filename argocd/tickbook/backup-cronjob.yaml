@@ -1,4 +1,4 @@
-# Online SQLite snapshot to the red HDD, the destination from home-infra's tickbook_backup role.
+# Online SQLite snapshot to the red HDD, the destination from home-infra's nfs_accounts role.
 # tickbook's own image, for its Python; it runs as the app's ids and mounts the data read-write, as WAL readers write the -shm file.
 apiVersion: batch/v1
 kind: CronJob
