@@ -1,7 +1,21 @@
-"""mitmproxy addon between the robot vacuum and its cloud, step 1 of ADR 0043: changes nothing, logs what arrives."""
+"""mitmproxy addon between the robot vacuum and its cloud, step 2 of ADR 0043: relays the push channel, logs its commands."""
 
+import base64
+import ipaddress
 import json
+import os
+import re
 import time
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.padding import PKCS7
+
+STATE = "/data/state.json"
+PUSH_PORT = 8445
+# The address the robot already reaches this proxy by; it refuses private ones.
+PUSH_ADDRESS = "203.0.113.10:443"
+PING, PONG, COMMAND = 0, 1, 3
+MAX_FRAME = 1 << 20
 
 
 def say(text):
@@ -16,8 +30,95 @@ def push_key(body):
         return None
 
 
+def push_servers(body):
+    """The push servers from a lookup answer, or [] if anything in it is not a public address on port 443."""
+    servers = []
+    for line in body.split():
+        host, _, port = line.partition(":")
+        try:
+            usable = ipaddress.ip_address(host).is_global and port == "443"
+        except ValueError:
+            usable = False
+        if not usable:
+            return []
+        servers.append(host)
+    return servers
+
+
+def frames(buffer):
+    """Takes all complete frames off the buffer: (type, header, body). Raises ValueError on anything else."""
+    done = []
+    while len(buffer) >= 4:
+        if buffer[:2] != b"\x00\x05":
+            raise ValueError("unknown framing")
+        kind, header, body, end = int.from_bytes(buffer[2:4]), b"", b"", 4
+        if kind not in (PING, PONG):
+            if len(buffer) < 6:
+                break
+            end = 6 + int.from_bytes(buffer[4:6])
+            header = bytes(buffer[6:end])
+            if kind == COMMAND:
+                if len(buffer) < end + 4:
+                    break
+                start = end + 4
+                end = start + int.from_bytes(buffer[end:start])
+                body = bytes(buffer[start:end])
+        if end > MAX_FRAME:
+            raise ValueError("frame too long")
+        if len(buffer) < end:
+            break
+        del buffer[:end]
+        done.append((kind, header, body))
+    return done
+
+
+def decrypt(key, text):
+    raw = key[:16].encode()
+    plain = Cipher(algorithms.AES(raw), modes.CBC(raw)).decryptor().update(base64.b64decode(text))
+    unpad = PKCS7(128).unpadder()
+    return json.loads(unpad.update(plain) + unpad.finalize())
+
+
+def shape(value, name=""):
+    """What a command looks like without what it says: codes and small numbers stay, everything else becomes its size."""
+    if isinstance(value, dict):
+        return {k: shape(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [shape(v, name) for v in value[:3]] + ([f"+{len(value) - 3}"] if len(value) > 3 else [])
+    if isinstance(value, str):
+        if value[:1] in ("{", "["):
+            try:
+                return shape(json.loads(value), name)
+            except ValueError:
+                pass
+        code = re.search("type|cmd|ctrl|mode|code|action|status", name, re.I) and re.fullmatch(r"\w{1,16}", value)
+        return value if code else f"<{len(value)} chars>"
+    if isinstance(value, (bool, type(None))) or abs(value) < 100000:
+        return value
+    return "<number>"
+
+
 class Robot:
-    key = None
+    def __init__(self, state=STATE):
+        self.path, self.key, self.servers = state, None, []
+        try:
+            with open(state) as f:
+                saved = json.load(f)
+            self.key, self.servers = saved["key"], saved["servers"]
+            say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
+        except FileNotFoundError:
+            say("state: none yet")
+        except (OSError, ValueError, KeyError) as e:
+            say(f"state unreadable: {type(e).__name__}")
+
+    def save(self):
+        try:
+            fd = os.open(self.path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"key": self.key, "servers": self.servers}, f)
+            os.replace(self.path + ".new", self.path)
+        except OSError as e:
+            say(f"state not saved: {type(e).__name__}")
 
     def tls_clienthello(self, data):
         # The tcp listeners serve the vendor app; without this mitmproxy decrypts them too.
@@ -30,26 +131,130 @@ class Robot:
         say(f"{flow.request.method} {flow.request.host}{path} -> {flow.response.status_code}")
         if path == "/clean/dev/register":
             key = push_key(flow.response.get_text(strict=False))
-            state = "missing" if key is None else "unchanged" if key == self.key else "new"
-            self.key = key or self.key
-            say(f"registration: key {state}")
+            say(f"registration: key {'missing' if key is None else 'unchanged' if key == self.key else 'new'}")
+            if key and key != self.key:
+                self.key = key
+                self.save()
         elif path.startswith("/list/get"):
-            servers = flow.response.get_text(strict=False).split()
-            say(f"push servers: {len(servers)}, with port: {sum(':' in s for s in servers)}")
+            self.redirect_push(flow)
+
+    def redirect_push(self, flow):
+        servers = push_servers(flow.response.get_text(strict=False))
+        if not servers:
+            say("push servers: unexpected answer, passed on unchanged")
+            return
+        if set(servers) != set(self.servers):
+            self.servers = servers
+            self.save()
+        flow.response.text = "\n".join([PUSH_ADDRESS] * len(servers))
+        say(f"push servers: {len(servers)}, robot sent to this proxy")
 
     def error(self, flow):
         say(f"{flow.request.host}: {flow.error.msg}")
 
-    def tls_failed_client(self, data):
-        say(f"robot refused the TLS handshake: {data.conn.error}")
+    def server_connect(self, data):
+        if data.client.sockname[1] != PUSH_PORT:
+            return
+        if self.servers:
+            data.server.address = (self.servers[0], 443)
+        else:
+            data.server.error = "no push server known yet"
 
     def server_connect_error(self, data):
         say(f"cloud unreachable: {data.server.address[0]}: {data.server.error}")
+        if data.client.sockname[1] == PUSH_PORT and self.servers:
+            # The robot tries again; give it the next one.
+            self.servers.append(self.servers.pop(0))
+
+    def tcp_start(self, flow):
+        if flow.client_conn.sockname[1] == PUSH_PORT:
+            flow.metadata["buffers"] = {True: bytearray(), False: bytearray()}
+            say("push channel: open")
+
+    def tcp_message(self, flow):
+        buffers = flow.metadata.get("buffers")
+        if buffers is None:
+            return
+        message = flow.messages[-1]
+        # The channel stays open for days; mitmproxy would keep every message.
+        del flow.messages[:-1]
+        # Reading along must never disturb the relay, whatever arrives.
+        try:
+            buffers[message.from_client] += message.content
+            for kind, _, body in frames(buffers[message.from_client]):
+                if kind == COMMAND:
+                    say(f"command: {self.describe(body)}")
+        except Exception as e:
+            say(f"push channel: stopped reading along: {type(e).__name__}")
+            flow.metadata["buffers"] = None
+
+    def describe(self, body):
+        # 8 bytes sequence number, 4 bytes product, 4 bytes length, then JSON.
+        try:
+            payload = json.loads(body[16:])
+            data = payload["data"]
+            if payload.get("encrypt"):
+                if not self.key:
+                    return "not readable, no key"
+                data = decrypt(self.key, data)
+            return json.dumps(shape(data))
+        except Exception as e:
+            return f"not readable, {type(e).__name__}"
+
+    def tcp_end(self, flow):
+        if flow.client_conn.sockname[1] == PUSH_PORT:
+            say("push channel: closed")
+
+    def tcp_error(self, flow):
+        if flow.client_conn.sockname[1] == PUSH_PORT:
+            say(f"push channel: {flow.error.msg}")
 
 
-addons = [Robot()]
+def demo():
+    import tempfile
+
+    assert push_key('{"errno": 0, "data": {"pushKey": "k"}}') == "k"
+    assert push_key('{"errno": 1, "data": null}') is None and push_key("<html>") is None
+    assert push_servers("8.8.8.8:443\n9.9.9.9:443\n") == ["8.8.8.8", "9.9.9.9"]
+    for odd in ("", "8.8.8.8", "8.8.8.8:80", "10.0.0.1:443", "8.8.8.8:443\n<html>"):
+        assert push_servers(odd) == [], odd
+
+    key = "0123456789abcdefREST"
+    raw, pad = key[:16].encode(), PKCS7(128).padder()
+    command = {"infoType": 21005, "data": '{"ctrlCode": 3000, "sn": "SECRET", "userId": 123456789}'}
+    plain = pad.update(json.dumps(command).encode()) + pad.finalize()
+    data = base64.b64encode(Cipher(algorithms.AES(raw), modes.CBC(raw)).encryptor().update(plain)).decode()
+    payload = json.dumps({"data": data, "devType": 3, "encrypt": 1}).encode()
+    body = bytes(8) + (60008).to_bytes(4) + len(payload).to_bytes(4) + payload
+    stream = b"\0\5\0\0" + b"\0\5\0\3\0\5ack:1" + len(body).to_bytes(4) + body + b"\0\5\0\6\0\3r:0" + b"\0\5\0\1"
+
+    # Byte by byte: TCP may cut the stream anywhere.
+    buffer, seen = bytearray(), []
+    for i in range(len(stream)):
+        buffer += stream[i : i + 1]
+        seen += frames(buffer)
+    assert [f[0] for f in seen] == [0, 3, 6, 1] and not buffer
+    try:
+        frames(bytearray(b"GET / HTTP"))
+        raise AssertionError("foreign framing accepted")
+    except ValueError:
+        pass
+
+    with tempfile.TemporaryDirectory() as d:
+        robot = Robot(d + "/state.json")
+        assert robot.describe(body) == "not readable, no key"
+        robot.key, robot.servers = key, ["8.8.8.8"]
+        robot.save()
+        assert os.stat(robot.path).st_mode & 0o777 == 0o600
+        again = Robot(robot.path)
+        assert (again.key, again.servers) == (key, ["8.8.8.8"])
+        text = again.describe(body)
+        assert "21005" in text and "3000" in text and "SECRET" not in text and "123456789" not in text
+        again.key = "another key 1234"
+        assert again.describe(body).startswith("not readable")
+
 
 if __name__ == "__main__":
-    assert push_key('{"errno": 0, "data": {"pushKey": "k"}}') == "k"
-    assert push_key('{"errno": 1, "data": null}') is None
-    assert push_key("<html>") is None
+    demo()
+else:
+    addons = [Robot()]

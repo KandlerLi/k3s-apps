@@ -9,6 +9,8 @@ spec:
     port: 8443
   - name: robot-lookup
     port: 8444
+  - name: robot-push
+    port: 8445
   - name: app-api
     port: 9443
   - name: app-lookup

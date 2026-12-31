@@ -14,6 +14,12 @@ routers:
     priority: 100
     service: robot-lookup
     tls: {}
+  # The push channel is not TLS, and only a route without tls matches that.
+  robot-push:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.24`) && HostSNI(`*`)
+    priority: 100
+    service: robot-push
   robot-app-api:
     entryPoints: [websecure]
     rule: ClientIP(`192.168.178.0/24`) && HostSNI(`q.smart.360.cn`)
@@ -29,5 +35,6 @@ routers:
 services:
   robot-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:8443"}]}}
   robot-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:8444"}]}}
+  robot-push: {loadBalancer: {servers: [{address: "robot-proxy-svc:8445"}]}}
   robot-app-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:9443"}]}}
   robot-app-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:9444"}]}}
