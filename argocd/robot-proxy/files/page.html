@@ -44,7 +44,7 @@
     const byId = (id) => document.getElementById(id);
     const buttons = [...document.querySelectorAll("button")];
 
-    let last = "";
+    let last = "", refusedIn = null;
 
     function show(mode, detail, usable) {
       byId("mode").textContent = mode;
@@ -59,7 +59,15 @@
         if (answer.type === "opaqueredirect" || answer.status === 401) return show("Signed out", "Reload the page to sign in again.", false);
         if (!answer.ok) throw new Error();
         const state = await answer.json();
-        if (last && state.refused !== null) byId("result").textContent = `${last}: refused by the robot (code ${state.refused})`;
+        if (last && state.refused !== null) {
+          byId("result").textContent = `${last}: refused by the robot (code ${state.refused})`;
+          last = "";
+          refusedIn = state.mode;
+        } else if (refusedIn !== null && refusedIn !== state.mode) {
+          // The robot does something else by now, so the message is out of date.
+          byId("result").textContent = "";
+          refusedIn = null;
+        }
         if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
         const age = state.age === null ? "The robot has not reported a state yet." : `Reported ${state.age < 90 ? state.age + " s" : Math.round(state.age / 60) + " min"} ago.`;
         show(state.mode ? names[state.mode] ?? state.mode : "State unknown", age, true);
@@ -70,6 +78,7 @@
 
     for (const button of buttons) button.addEventListener("click", async () => {
       last = "";
+      refusedIn = null;
       byId("result").textContent = `${button.textContent}: sending …`;
       try {
         const answer = await fetch(`command/${button.dataset.command}`, { method: "POST", redirect: "manual" });
