@@ -42,10 +42,6 @@ scrape_configs:
         labels:
           node: k3s-node-1
       - targets:
-          - 192.168.101.11:9100
-        labels:
-          node: k3s-node-2
-      - targets:
           - 192.168.101.12:9100
         labels:
           node: k3s-node-3
@@ -68,10 +64,6 @@ scrape_configs:
           - 192.168.101.10:10250
         labels:
           node: k3s-node-1
-      - targets:
-          - 192.168.101.11:10250
-        labels:
-          node: k3s-node-2
       - targets:
           - 192.168.101.12:10250
         labels:
