@@ -141,7 +141,7 @@
     {
       "type": "stat",
       "title": "CPU (cores)",
-      "description": "CPU cores of the homeserver, including everything on it (k3s VMs, Docker, services).",
+      "description": "CPU cores of the homeserver, including everything on it (k3s VMs, services).",
       "targets": [
         {
           "datasource": {

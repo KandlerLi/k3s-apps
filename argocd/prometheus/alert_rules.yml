@@ -10,7 +10,7 @@ groups:
       severity: critical
     annotations:
       summary: The homeserver's own node_exporter is unreachable
-      description: Prometheus can no longer scrape node_exporter -- the host may be down, or Docker itself may have stopped.
+      description: Prometheus can no longer scrape node_exporter -- the host may be down, or its prometheus-node-exporter service may have stopped.
   - alert: RootDiskAlmostFull
     expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) > 85
     for: 10m

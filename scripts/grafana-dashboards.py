@@ -223,7 +223,7 @@ outputs = {}
 b = Board()
 b.row("Homeserver (host)")
 b.add(stat("CPU (cores)", [tgt(H_CPU_USED, "A", "used"), tgt(H_CPU_FREE, "B", "free"), tgt(H_CORES, "C", "total")], "short",
-           "CPU cores of the homeserver, including everything on it (k3s VMs, Docker, services).", decimals=1), 0, 7, 4)
+           "CPU cores of the homeserver, including everything on it (k3s VMs, services).", decimals=1), 0, 7, 4)
 b.add(gauge("CPU used", H_CPU_PCT, "Share of CPU time used across all cores."), 7, 5, 4)
 b.add(stat("Memory", [tgt(H_MEM_U, "A", "used"), tgt(H_MEM_A, "B", "available"), tgt(H_MEM_T, "C", "total")], "bytes",
            "Used = total - MemAvailable; available includes reclaimable cache.", decimals=1), 12, 7, 4)
