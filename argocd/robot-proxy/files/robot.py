@@ -115,28 +115,23 @@ def sequence_at(seconds):
     return (int(seconds * 1000) + SEQUENCE_OFFSET) << 21
 
 
-def content(name):
+def content(name, sn):
     """infoType and data of a control page command. The robot wants data as text, except for a start."""
     if name == "start":
-        return START, {"cleanid": secrets.token_hex(14), "cmd": "start", "mapId": 0, "mapUrl": ""}
+        return START, {"cleanid": f"{sn}-{int(time.time())}", "cmd": "start", "mapId": 0, "mapUrl": ""}
     info, cmd = {"pause": (PAUSE, "pause"), "continue": (PAUSE, "continue"), "dock": (DOCK, "start")}[name]
     return info, json.dumps({"cmd": cmd}, separators=(",", ":"))
 
 
-def find(value, name):
-    """The first text called name, at any depth and inside JSON kept as text."""
-    if isinstance(value, str) and value[:1] in ("{", "["):
+def inner(message):
+    """A message's data, which comes as an object or as JSON text; {} if there is none."""
+    data = message.get("data") if isinstance(message, dict) else None
+    if isinstance(data, str) and data[:1] == "{":
         try:
-            value = json.loads(value)
+            data = json.loads(data)
         except ValueError:
-            return None
-    if isinstance(value, dict):
-        if isinstance(value.get(name), str) and re.fullmatch(r"\w{1,16}", value[name]):
-            return value[name]
-        value = list(value.values())
-    if isinstance(value, list):
-        return next((hit for hit in (find(v, name) for v in value) if hit), None)
-    return None
+            pass
+    return data if isinstance(data, dict) else {}
 
 
 def frame(kind, header):
@@ -170,8 +165,10 @@ class Robot:
         self.sequence = 0
         # What the robot is doing, since when we know, and whether it said so itself.
         self.mode, self.reported, self.own_report = None, None, False
-        # Message types whose shape is logged already, and how many replies to our own command are still to be logged.
-        self.seen, self.replies = set(), 0
+        # Message types whose shape is logged already.
+        self.seen = set()
+        # The infoType of our last command until the robot replies to it, and the code if it refused.
+        self.asked, self.refused = None, None
         # The open push channel, and our own command: its frame, its acknowledgement, when it left.
         self.push, self.outgoing, self.ack, self.sent = None, None, None, 0
         try:
@@ -213,7 +210,7 @@ class Robot:
                 return 200, "text/html; charset=utf-8", f.read()
         if (method, path) == ("GET", "/state"):
             age = None if self.reported is None else int(time.time() - self.reported)
-            return 200, "application/json", json.dumps({"mode": self.mode, "age": age, "missing": self.missing()})
+            return 200, "application/json", json.dumps({"mode": self.mode, "age": age, "refused": self.refused, "missing": self.missing()})
         name = path.removeprefix("/command/")
         if method != "POST" or name not in ("start", "pause", "continue", "dock"):
             return 404, "text/plain", "not found"
@@ -228,18 +225,22 @@ class Robot:
             data = json.loads(parse_qs(text)["data"][0])
         except (KeyError, ValueError):
             data = None
-        kind = (path, find(data, "infoType"))
-        if path == "/clean/cmd/response" and self.replies:
-            self.replies -= 1
-            say(f"after own command: {json.dumps(shape(data))[:600]}")
-        elif kind not in self.seen and len(self.seen) < 30:
-            self.seen.add(kind)
+        info = str(data.get("infoType")) if isinstance(data, dict) else None
+        if path == "/clean/cmd/response" and info in (self.asked, START):
+            # Empty if the robot does it, otherwise with an error code.
+            code = inner(data).get("code")
+            say(f"reply to {'own command' if info == self.asked else 'the app'}: {info} {'done' if code is None else f'refused, code {shape(code)}'}")
+            if info == self.asked:
+                self.asked, self.refused = None, code if isinstance(code, int) else None
+        elif (path, info) not in self.seen and len(self.seen) < 30:
+            self.seen.add((path, info))
             say(f"first {path}: {json.dumps(shape(data))[:600]}")
-        if path == "/clean/dev/event" and (mode := find(data, "mode")):
-            self.set_mode(mode, True)
+        # Only at the top: a map report has areas with a mode of their own.
+        if path == "/clean/dev/event":
+            self.set_mode(inner(data).get("mode"), True)
 
     def set_mode(self, mode, own):
-        if own or not self.own_report:
+        if isinstance(mode, str) and re.fullmatch(r"\w{1,16}", mode) and (own or not self.own_report):
             if mode != self.mode:
                 say(f"state: {mode}")
             self.mode, self.reported, self.own_report = mode, time.time(), own
@@ -346,12 +347,11 @@ class Robot:
                 data = decrypt(self.key, data)
             if data.get("infoType") != MAP_POLL:
                 say(f"command: {json.dumps(shape(data))}")
-            if data.get("infoType") == APP_STATE and (mode := find(data, "mode")):
-                self.set_mode(mode, False)
-            if data.get("infoType") == START and isinstance(data["data"], dict):
-                # Its pattern only, to see what a start of our own has to look like.
-                pattern = str(data["data"].get("cleanid")).replace(data["sn"], "SN")
-                say(f"cleanid pattern: {re.sub('[a-zA-Z]', 'a', re.sub('[0-9]', '9', pattern))}")
+            if data.get("infoType") == APP_STATE:
+                self.set_mode(inner(data).get("mode"), False)
+            if data.get("infoType") == START and (stamp := re.search(r"-(\d{10})$", str(inner(data).get("cleanid")))):
+                # Says whether the app uses the current time, without the ID itself.
+                say(f"app's cleaning ID: {int(time.time()) - int(stamp[1])} s old")
             if data.get("sn") and data["sn"] != self.sn:
                 self.sn = data["sn"]
                 self.save()
@@ -367,10 +367,11 @@ class Robot:
             say(f"own command: {name} not sent, {'missing: ' + ', '.join(self.missing()) if self.missing() else 'another one is waiting'}")
             return False
         say(f"own command: {name}")
-        self.ack, self.replies = f"ack:{secrets.randbelow(90000) + 10000}".encode(), 2
+        self.ack = f"ack:{secrets.randbelow(90000) + 10000}".encode()
         # Like the cloud's own numbers, so that its next command still comes after ours.
         self.sequence = max(self.sequence + 1, sequence_at(time.time()))
-        info, data = content(name)
+        info, data = content(name, self.sn)
+        self.asked, self.refused = info, None
         # The robot doesn't check these two IDs.
         extend = {"taskid": str(uuid.uuid4()), "usid": secrets.token_hex(16)}
         self.outgoing = command_frame(
@@ -462,7 +463,7 @@ def demo():
             ((kind, ack, body),) = frames(bytearray(injected.pop()))
             sent = decrypt(key, json.loads(body[16:])["data"])
             assert sent["infoType"] == info and sent["sn"] == "SECRET"
-            assert sent["data"] == data if data else len(sent["data"]["cleanid"]) == 28
+            assert sent["data"] == data if data else re.fullmatch(r"SECRET-\d{10}", sent["data"]["cleanid"])
             assert int.from_bytes(body[:8]) > 7 << 40
             other = frame(ACK, b"ack:1")
             assert relay(True, other + frame(ACK, ack)) == other and "acknowledged" in lines[-1]
@@ -486,11 +487,24 @@ def demo():
         def state():
             return json.loads(robot.page("GET", "/state", None)[2])
 
-        assert state() == {"mode": None, "age": None, "missing": []}
+        assert state() == {"mode": None, "age": None, "refused": None, "missing": []}
         robot.set_mode("charge", False)
         robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
         robot.set_mode("charge", False)
         assert state()["mode"] == "sweep"
+        # A map report's areas have a mode too; the robot sends infoType as a number and data as an object.
+        robot.report("/clean/dev/event", 'data={"infoType":20002,"data":{"area":[{"mode":"default"}]}}')
+        assert state()["mode"] == "sweep"
+        robot.send("start")
+        injected.clear()
+        robot.report("/clean/cmd/response", 'data={"infoType":21011,"data":{"code":-1}}')
+        assert state()["refused"] is None
+        robot.report("/clean/cmd/response", 'data={"infoType":26100,"data":{"code":-3}}')
+        assert state()["refused"] == -3 and "refused, code -3" in lines[-1]
+        robot.send("dock")
+        injected.clear()
+        robot.report("/clean/cmd/response", 'data={"infoType":21012,"data":{}}')
+        assert state()["refused"] is None and "done" in lines[-1]
         for odd in ("", "data=", "data=[1]", "data=null", "junk"):
             robot.report("/clean/dev/event", odd)
         assert state()["mode"] == "sweep" and not re.search("SECRET", " ".join(lines))
