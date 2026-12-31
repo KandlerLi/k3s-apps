@@ -231,7 +231,7 @@ class Robot:
             self.asked, self.refused = None, code if isinstance(code, int) else None
         elif (path, info) not in self.seen and len(self.seen) < 30:
             self.seen.add((path, info))
-            say(f"first {path}: {json.dumps(shape(data))[:600]}")
+            say(f"first {path}: {json.dumps(shape(data))[:3000]}")
         # Only at the top: a map report has areas with a mode of their own.
         if path == "/clean/dev/event":
             self.set_mode(inner(data).get("mode"), True)
@@ -258,6 +258,16 @@ class Robot:
                 self.save()
         elif path.startswith("/list/get"):
             self.redirect_push(flow)
+        elif path == "/clean/record/getAreaSetting":
+            # Probably the rooms that the app selected: the robot asks for this right after a 26100.
+            self.outline_areas(flow.request.get_text(strict=False) or "", flow.response.get_text(strict=False) or "")
+
+    def outline_areas(self, question, answer):
+        try:
+            asked = {k: shape(v[0], k) for k, v in parse_qs(question).items()}
+            say(f"area setting: asked {json.dumps(asked)}, got {json.dumps(shape(json.loads(answer)))[:3000]}")
+        except ValueError as e:
+            say(f"area setting: not readable, {type(e).__name__}")
 
     def redirect_push(self, flow):
         answer = flow.response.get_text(strict=False)
@@ -488,6 +498,10 @@ def demo():
         robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
         robot.set_mode("charge", False)
         assert state()["mode"] == "sweep"
+        robot.outline_areas("sn=SECRET&cleanid=SECRET-1", '{"errno":0,"data":{"area":"[{\\"id\\":4,\\"name\\":\\"SECRET\\"}]"}}')
+        assert "cleanid" in lines[-1] and "id" in lines[-1] and "4" in lines[-1]
+        robot.outline_areas("", "<html>")
+        assert "not readable" in lines[-1]
         # A map report's areas have a mode too; the robot sends infoType as a number and data as an object.
         robot.report("/clean/dev/event", 'data={"infoType":20002,"data":{"area":[{"mode":"default"}]}}')
         assert state()["mode"] == "sweep"
