@@ -5,8 +5,6 @@ import base64
 import datetime
 import ipaddress
 import hashlib
-import http.client
-import io
 import json
 import math
 import os
@@ -14,7 +12,6 @@ import re
 import secrets
 import socket
 import time
-import urllib.request
 import uuid
 import zlib
 import zoneinfo
@@ -57,8 +54,8 @@ PARTS_SECONDS = 600
 TIMERS, SAVE_TIMERS = "21002", "21001"
 # A saved map or voice package, which the robot downloads from us under the cloud's name.
 CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 5, 300
-# Voice packages that the vendor app once installed: how many are kept, and up to how many bytes each.
-VOICE, VOICES_KEPT, VOICE_MAX = "21027", 4, 24 << 20
+# Voice packages that the vendor app once installed: how many are remembered.
+VOICE, VOICES_KEPT = "21027", 20
 # Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
 REMOTE, ROBOT = "21026", "192.168.178.24"
 # Meters per second forward and back, and turning in radians per second.
@@ -459,46 +456,17 @@ class Robot:
         self.offer = FILE_PATH + secrets.token_urlsafe(24), content, time.time()
         return f"https://q.smart.360.cn{self.offer[0]}"
 
-    def voice_path(self, md5):
-        return os.path.join(os.path.dirname(self.path), f"voice-{md5}")
-
     def learn_voice(self, data):
-        """The vendor app installs a voice package: remembers it. Returns it if its file is still missing."""
+        """The vendor app installs a voice package: remembers it, without the file. That is only to be had on port 80."""
         md5, size, url = str(data.get("md5sum")).lower(), data.get("size"), str(data.get("downUrl"))
-        address = urlsplit(url)
-        say(f"voice package: offered, {size if type(size) is int else 'unknown'} bytes, {address.scheme}://{address.hostname}, {address.path[-8:]}")
-        if not re.fullmatch("[0-9a-f]{32}", md5) or address.scheme not in ("http", "https") or type(size) is not int or size <= 0:
-            say("voice package: not one that can be kept")
-            return None
+        if not re.fullmatch("[0-9a-f]{32}", md5) or urlsplit(url).scheme not in ("http", "https") or type(size) is not int or size <= 0:
+            say("voice package: not understood")
+            return
+        # The app sends its own language as lang, not the voice's. An update replaces the older one.
         entry = {"md5": md5, "size": size, "url": url, "id": str(data.get("id")), "lang": str(data.get("lang")), "at": int(time.time())}
-        return None if os.path.exists(self.voice_path(md5)) and any(v["md5"] == md5 for v in self.voices) else entry
-
-    def fetch_voice(self, entry):
-        """Keeps the file itself, since the vendor's address may stop working. Without it the address must do."""
-        try:
-            # The proxy reaches only port 443.
-            with urllib.request.urlopen(re.sub("^http:", "https:", entry["url"]), timeout=30) as answer:
-                content = answer.read(VOICE_MAX + 1)
-            if hashlib.md5(content, usedforsecurity=False).hexdigest() == entry["md5"]:
-                with open(self.voice_path(entry["md5"]), "wb") as f:
-                    f.write(content)
-                # The first bytes show the format, which is documented nowhere.
-                say(f"voice package: kept, {len(content)} bytes, begins with {content[:8].hex()}")
-            else:
-                say("voice package: only its address kept, the file is not what was announced")
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            say(f"voice package: only its address kept, {type(e).__name__}: {getattr(e, 'reason', '')}")
-        voices = [v for v in self.voices if v["md5"] != entry["md5"]] + [entry]
-        for old in voices[:-VOICES_KEPT]:
-            self.forget_voice(old)
-        self.voices = voices[-VOICES_KEPT:]
+        self.voices = [*(v for v in self.voices if v["id"] != entry["id"]), entry][-VOICES_KEPT:]
+        say(f"voice package: {len(self.voices)} known")
         self.keep()
-
-    def forget_voice(self, entry):
-        try:
-            os.remove(self.voice_path(entry["md5"]))
-        except OSError:
-            pass
 
     def known_voice(self, choice):
         found = next((v for v in self.voices if v["md5"] == choice.get("md5")), None)
@@ -510,12 +478,7 @@ class Robot:
         entry = self.known_voice(choice)
         if self.mode not in DOCKED:
             raise ValueError("only while the robot is on its dock")
-        try:
-            with open(self.voice_path(entry["md5"]), "rb") as f:
-                url = self.offer_file(f.read())
-        except OSError:
-            url = entry["url"]
-        return VOICE, {"cmd": "downloadAndApply", "id": entry["id"], "downUrl": url, "md5sum": entry["md5"], "size": entry["size"], "lang": entry["lang"]}
+        return VOICE, {"cmd": "downloadAndApply", "id": entry["id"], "downUrl": entry["url"], "md5sum": entry["md5"], "size": entry["size"], "lang": entry["lang"]}
 
     def remote(self, choice):
         """Opens remote control for a test or for driving, or leaves it. Returns what the page needs."""
@@ -827,8 +790,8 @@ class Robot:
             "quiet": self.quiet_hours(),
             "history": self.history[::-1],
             "messages": self.messages[::-1],
-            "voices": [{"md5": v["md5"], "lang": v["lang"], "at": v["at"]} for v in self.voices[::-1]],
-            "voice": next((v["lang"] for v in self.voices if v["id"] == self.voice), self.voice),
+            "voices": [{"md5": v["md5"], "id": v["id"], "at": v["at"]} for v in self.voices[::-1]],
+            "voice": self.voice,
             "maps": [
                 {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
                 for m in self.maps[::-1]
@@ -842,7 +805,6 @@ class Robot:
             return self.save_map()
         if name == "dropvoice":
             drop = self.known_voice(choice)
-            self.forget_voice(drop)
             self.voices = [v for v in self.voices if v is not drop]
             return self.keep()
         if name == "dropmap":
@@ -1172,6 +1134,8 @@ class Robot:
                 say(f"voice package: uses {self.voice}, has {', '.join(name(p.get('id')) + ' ' + name(p.get('state')) for p in listed[:40])}")
             else:
                 say(f"voice package: the robot says {json.dumps(shape(data))[:600]}")
+                if data.get("cmd") == "apply" and data.get("error") == 0:
+                    self.voice, self.details_version = name(data.get("id")), self.details_version + 1
         elif info == TOTALS:
             self.status["counts"] = data.get("counts")
         elif info == MESSAGE:
@@ -1411,9 +1375,8 @@ class Robot:
                 say(f"command: {json.dumps(shape(data))}")
             if data.get("infoType") == APP_STATE:
                 self.set_mode(inner(data).get("mode"), False)
-            if str(data.get("infoType")) == VOICE and "downUrl" in inner(data) and (entry := self.learn_voice(inner(data))):
-                # In a thread: the download must not hold up the relay.
-                asyncio.get_running_loop().run_in_executor(None, self.fetch_voice, entry)
+            if str(data.get("infoType")) == VOICE and "downUrl" in inner(data):
+                self.learn_voice(inner(data))
             if data.get("infoType") == ROOMS:
                 # The app started its own room cleaning, so its rooms count.
                 self.rooms = None
@@ -1788,27 +1751,20 @@ def demo():
         robot.path = path
         robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version = before
 
-        # Voice packages: what the vendor app installs is kept and can be installed again.
-        package = b"invented voice"
-        entry = {"cmd": "downloadAndApply", "id": "7", "downUrl": "https://example.com/v", "md5sum": hashlib.md5(package).hexdigest(), "size": len(package), "lang": "de"}
-        assert robot.learn_voice({**entry, "downUrl": "file:///etc/passwd"}) is None and robot.learn_voice({**entry, "md5sum": "../x"}) is None
-        asked_for = []
-        opened, urllib.request.urlopen = urllib.request.urlopen, lambda url, timeout: asked_for.append(url) or io.BytesIO(package)
-        robot.fetch_voice({**robot.learn_voice(entry), "md5": "0" * 32})
-        # Another file than announced: not kept, and the robot gets the vendor's address.
-        assert not os.path.exists(robot.voice_path("0" * 32)) and robot.command_for("voice", {"md5": "0" * 32})[1]["downUrl"] == entry["downUrl"]
-        assert press("dropvoice", md5="0" * 32) == 200 and robot.voices == []
-        robot.fetch_voice(robot.learn_voice({**entry, "downUrl": "http://example.com/v"}))
-        assert asked_for == ["https://example.com/v"] * 2
-        urllib.request.urlopen = opened
-        robot.report("/clean/cmd/response", 'data={"infoType":21027,"data":{"curVoicePackage":"7","voicePackageList":[{"id":"7","state":"ready"}]}}')
-        assert robot.details()["voice"] == "de" and lines[-1].endswith("uses 7, has 7 ready")
-        assert robot.learn_voice(entry) is None and [v["lang"] for v in robot.details()["voices"]] == ["de"] and "example.com" not in json.dumps(robot.details())
-        info, speak = robot.command_for("voice", {"md5": entry["md5sum"]})
-        assert info == "21027" and {**speak, "downUrl": entry["downUrl"]} == entry
-        assert robot.offered(speak["downUrl"].removeprefix("https://q.smart.360.cn")) == package
-        assert press("voice", md5="x") == 400 and press("dropvoice", md5=entry["md5sum"]) == 200
-        assert robot.voices == [] and not os.path.exists(robot.voice_path(entry["md5sum"]))
+        # Voice packages: what the vendor app installs can be installed again, and an update replaces the older one.
+        entry = {"cmd": "downloadAndApply", "id": "7", "downUrl": "http://example.com/v", "md5sum": "a" * 32, "size": 5, "lang": "de"}
+        for odd in ({"downUrl": "file:///etc/passwd"}, {"md5sum": "../x"}, {"size": "5"}):
+            robot.learn_voice({**entry, **odd})
+        assert robot.voices == []
+        relay(False, command_frame(key, 8 << 40, b"ack:2", {"infoType": VOICE, "data": json.dumps({**entry, "md5sum": "b" * 32}), "sn": "SECRET"}))
+        robot.learn_voice(entry)
+        robot.report("/clean/cmd/response", 'data={"infoType":21027,"data":{"curVoicePackage":"7","voicePackageList":[{"id":"7","state":"saved"}]}}')
+        assert robot.details()["voice"] == "7" and lines[-1].endswith("uses 7, has 7 saved")
+        assert [(v["id"], v["md5"]) for v in robot.details()["voices"]] == [("7", "a" * 32)] and "example.com" not in json.dumps(robot.details())
+        assert robot.command_for("voice", {"md5": "a" * 32}) == (VOICE, entry)
+        robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"apply","error":0,"id":"8"}}')
+        assert robot.details()["voice"] == "8"
+        assert press("voice", md5="x") == 400 and press("dropvoice", md5="a" * 32) == 200 and robot.voices == []
 
         asyncio.run(remote_demo(robot, press, injected, lines, lambda: relay(True, frame(ACK, b"x"))))
 
