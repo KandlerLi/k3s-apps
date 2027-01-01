@@ -40,7 +40,7 @@ const texts = {
   "From": ["Von", "De", "Desde"],
   "Until": ["Bis", "À", "Hasta"],
   "Save": ["Speichern", "Enregistrer", "Guardar"],
-  "Choose a voice once in the vendor's app. It is then kept here and can be put back at any time.": ["Wähle eine Stimme einmal in der Hersteller-App. Dann wird sie hier aufbewahrt und lässt sich jederzeit wieder aufspielen.", "Choisissez une voix une fois dans l'application du fabricant. Elle est alors conservée ici et peut être remise à tout moment.", "Elige una voz una vez en la aplicación del fabricante. Se guarda aquí y se puede volver a instalar en cualquier momento."],
+  "Choose a voice once in the vendor's app. Then you can switch to it here.": ["Wähle eine Stimme einmal in der Hersteller-App. Danach kannst du hier auf sie umschalten.", "Choisissez une voix une fois dans l'application du fabricant. Vous pourrez ensuite l'activer ici.", "Elige una voz una vez en la aplicación del fabricante. Después podrás cambiar a ella aquí."],
   "Which voice is it using?": ["Welche Stimme nutzt er?", "Quelle voix utilise-t-il ?", "¿Qué voz utiliza?"],
   "Language": ["Sprache", "Langue", "Idioma"],
   "Volume": ["Lautstärke", "Volume", "Volumen"],

@@ -258,7 +258,7 @@
       <button class="needs-robot main" id="remote-open" disabled></button>
     </section>
     <section data-views="voices">
-      <p class="muted">Choose a voice once in the vendor's app. It is then kept here and can be put back at any time.</p>
+      <p class="muted">Choose a voice once in the vendor's app. Then you can switch to it here.</p>
       <ul id="voices"></ul>
       <p class="muted" id="voice"></p>
       <button class="small needs-robot" id="ask-voice" disabled>Which voice is it using?</button>
@@ -654,9 +654,9 @@
       return element;
     }
 
-    function languageName(code) {
-      try { return new Intl.DisplayNames(language, { type: "language" }).of(code.replace("_", "-")); } catch { return code; }
-    }
+    // By the names that the vendor gave the packages.
+    const voiceLanguages = { ywb: "en", devoiceen: "de", trvoicede: "tr", ruvoiceen: "ru", frvoiceen: "fr", jpvoiceen: "ja", esvoiceen: "es", itvoiceen: "it", chinese: "zh" };
+    const voiceName = (id) => id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
 
     const when = (seconds) => new Date(seconds * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 
@@ -675,13 +675,13 @@
         text.append(plan, document.createElement("br"), when(at));
         return [text, buttons];
       }), t("None yet."));
-      list("voices", voices.map(({ md5, lang, at }) => {
+      list("voices", voices.map(({ md5, id, at }) => {
         const buttons = document.createElement("div");
         buttons.className = "row";
         buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
-        return [`${languageName(lang)}, ${when(at)}`, buttons];
+        return [`${voiceName(id)}, ${when(at)}`, buttons];
       }), t("None yet."));
-      byId("voice").textContent = voice ? t("The robot speaks: {0}", languageName(voice)) : "";
+      byId("voice").textContent = voice ? t("The robot speaks: {0}", voiceName(voice)) : "";
       byId("quiet").hidden = !quiet;
       byId("load").hidden = Boolean(quiet);
       if (quiet && !byId("quiet").contains(document.activeElement)) { byId("quiet-on").checked = quiet.on; byId("quiet-start").value = quiet.start; byId("quiet-end").value = quiet.end; }
