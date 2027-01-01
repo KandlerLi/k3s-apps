@@ -31,6 +31,8 @@
     .room text { fill: var(--fg); font-size: 340px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
     .room[aria-checked=true] text { fill: var(--bg); font-weight: 700; }
     .blocked { fill: #d33; fill-opacity: .4; pointer-events: none; }
+    #walls { pointer-events: none; }
+    #trail { fill: none; stroke: var(--fg); stroke-opacity: .45; stroke-width: 50; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
     #dock { fill: #2a9d6f; pointer-events: none; }
     #robot { fill: var(--accent); stroke: var(--bg); stroke-width: 60; pointer-events: none; }
     .choice { display: flex; }
@@ -57,7 +59,9 @@
       <p id="detail"></p>
     </section>
     <section id="rooms" hidden>
-      <svg id="map" role="group" aria-label="Rooms"></svg>
+      <svg id="map" role="group" aria-label="Rooms">
+        <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><circle id="robot" r="170" visibility="hidden"/>
+      </svg>
       <div class="row"><p id="selection"></p><button class="small" id="clear" hidden>Clear</button></div>
     </section>
     <div class="buttons">
@@ -82,7 +86,9 @@
     const byId = (id) => document.getElementById(id);
     const controls = [...document.querySelectorAll(".needs-robot")];
 
-    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0;
+    const get = (path) => fetch(path, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) });
+
+    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [];
 
     function show(mode, detail, usable) {
       byId("mode").textContent = mode;
@@ -120,15 +126,16 @@
     }
 
     async function draw(version) {
-      const answer = await fetch("map", { redirect: "manual", cache: "no-store" });
+      const answer = await get("map");
       if (!answer.ok) return;
-      const plan = await answer.json(), map = byId("map");
+      const plan = await answer.json(), map = byId("map"), shapes = byId("shapes"), marks = byId("marks");
       rooms = plan.rooms.filter((room) => room.points.length > 2);
       selected = selected.filter((id) => rooms.some((room) => room.id === id));
-      map.replaceChildren();
+      shapes.replaceChildren();
+      marks.replaceChildren();
       for (const room of rooms) {
         const corners = room.points.map(place);
-        const group = svg("g", { class: "room", role: "checkbox", tabindex: 0, "aria-label": roomName(room), "data-id": room.id }, map);
+        const group = svg("g", { class: "room", role: "checkbox", tabindex: 0, "aria-label": roomName(room), "data-id": room.id }, shapes);
         svg("polygon", { points: corners.join(" ") }, group);
         const middle = [0, 1].map((axis) => {
           const values = corners.map((corner) => corner[axis]);
@@ -142,12 +149,11 @@
           toggle(room.id);
         });
       }
-      for (const area of plan.blocked) svg("polygon", { class: "blocked", points: area.map(place).join(" ") }, map);
+      for (const area of plan.blocked) svg("polygon", { class: "blocked", points: area.map(place).join(" ") }, marks);
       if (plan.dock) {
         const [x, y] = place(plan.dock);
-        svg("rect", { id: "dock", x: x - 200, y: y - 200, width: 400, height: 400, rx: 80 }, map);
+        svg("rect", { id: "dock", x: x - 200, y: y - 200, width: 400, height: 400, rx: 80 }, marks);
       }
-      svg("circle", { id: "robot", r: 170, visibility: "hidden" }, map);
       byId("rooms").hidden = !rooms.length;
       const xs = rooms.flatMap((room) => room.points.map((p) => -p[0])), ys = rooms.flatMap((room) => room.points.map((p) => p[1]));
       if (rooms.length) {
@@ -158,13 +164,62 @@
       drawn = version;
     }
 
+    // The grid is one LZ4 block: runs of new bytes, each followed by a copy of earlier ones.
+    function unpack(text, size) {
+      const input = Uint8Array.from(atob(text), (character) => character.charCodeAt(0)), output = new Uint8Array(size);
+      let from = 0, to = 0;
+      const length = (count) => {
+        if (count === 15) { let more; do count += more = input[from++]; while (more === 255); }
+        return count;
+      };
+      while (from < input.length) {
+        const token = input[from++];
+        for (let left = length(token >> 4); left > 0; left--) output[to++] = input[from++];
+        if (from >= input.length) break;
+        const back = input[from] | input[from + 1] << 8;
+        from += 2;
+        for (let left = length(token & 15) + 4; left > 0; left--, to++) output[to] = output[to - back];
+      }
+      if (to !== size) throw new Error("incomplete map");
+      return output;
+    }
+
+    async function drawWalls(version) {
+      const answer = await get("walls");
+      if (!answer.ok) return;
+      // Before decoding: a grid that can't be read won't get better by loading it again.
+      wallsDrawn = version;
+      const { width, height, left, top, cell, grid } = await answer.json();
+      const cells = unpack(grid, width * height), canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--fg");
+      cells.forEach((value, i) => {
+        // 0 is a wall, 127 outside, the rest floor. Columns run from right to left.
+        if (value === 0) context.fillRect(width - 1 - i % width, Math.floor(i / width), 1, 1);
+      });
+      const image = byId("walls");
+      for (const [name, value] of Object.entries({ x: -(left + width * cell) * 1000, y: top * 1000, width: width * cell * 1000, height: height * cell * 1000, href: canvas.toDataURL() })) image.setAttribute(name, value);
+    }
+
+    async function drawTrail(state) {
+      if (state.run !== run) [run, trail] = [state.run, []];
+      if (state.trail > trail.length) {
+        const answer = await get(`trail/${trail.length}`);
+        const more = answer.ok ? await answer.json() : {};
+        if (more.run === run) trail.push(...more.points.map(place));
+      }
+      byId("trail").setAttribute("points", trail.join(" "));
+    }
+
     function showStatus(state) {
       byId("battery").textContent = state.battery === null ? "" : `Battery ${state.battery} %`;
       for (const button of byId("power").children) button.setAttribute("aria-pressed", button.dataset.power === state.power);
       // Until the robot has reported the new volume, the old one would pull the slider back.
       if (state.volume !== null && Date.now() - changedVolume > 10000) byId("volume").value = state.volume;
       const robot = byId("robot");
-      if (robot && state.position) {
+      if (state.position) {
         const [x, y] = place(state.position);
         robot.setAttribute("cx", x);
         robot.setAttribute("cy", y);
@@ -172,10 +227,15 @@
       }
     }
 
+    let busy = false;
+
     async function refresh() {
+      // Two at once would add the same part of the trail twice.
+      if (busy) return;
+      busy = true;
       try {
         // Without a session Authelia redirects to its own host; that must end here, not in a CORS error.
-        const answer = await fetch("state", { redirect: "manual", cache: "no-store" });
+        const answer = await get("state");
         if (answer.type === "opaqueredirect" || answer.status === 401) return show("Signed out", "Reload the page to sign in again.", false);
         if (!answer.ok) throw new Error();
         const state = await answer.json();
@@ -196,8 +256,15 @@
         show(state.mode ? names[state.mode] ?? state.mode : "State unknown", details.join(" "), true);
         if (state.map !== drawn) await draw(state.map);
         showStatus(state);
+        // Extras: without them the page still controls the robot.
+        try {
+          if (state.walls !== wallsDrawn) await drawWalls(state.walls);
+          await drawTrail(state);
+        } catch {}
       } catch {
         show("Proxy not reachable", "The robot can't be controlled right now.", false);
+      } finally {
+        busy = false;
       }
     }
 

@@ -184,9 +184,10 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `robot`, behind Authelia) on its own port, and puts the page's commands into the
   push channel. The robot acknowledges commands that it then ignores, so the page
   shows the state the robot reports; the log shows its replies to our commands.
-  While the page is open, the proxy asks the robot for its status and map if it
-  hasn't reported for 30 seconds. The map (rooms, no-go zones) stays in memory
-  and out of the log. A room cleaning's command names no rooms: the robot asks
+  While the page is open, the proxy asks the robot for its status and map every 45
+  seconds, and for new points of its trail every few seconds while it is on its way.
+  The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
+  the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
   our own command the proxy puts the page's rooms into that answer. Cleanings
   started in the vendor app keep the cloud's answer.
