@@ -226,7 +226,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   a plain `tar.gz` of about 150 MP3 files (`Q001.mp3` and so on), without a signature in it.
   Our own voice ("Kehoo") is the vendor's German package with the "find robot" announcement
   (`Q045.mp3`) replaced by `files/find.mp3`, spoken by the free (CC0) Piper voice
-  `de_DE-kerstin-low`. The vendor's recordings are not ours to publish, so the proxy builds the
+  `de_DE-kerstin-low`. Piper's German models know the
+  "ch" in "ich" as a plain `c` in the phonemes, so leave Piper's warning about the missing
+  cedilla alone: a composed `ç` sounds wrong. The vendor's recordings are not ours to publish, so the proxy builds the
   package itself on first use: it downloads the original (only served over plain HTTP, hence
   egress on port 80; checked against the MD5 in the app's encrypted command) and our sound
   from GitHub (pinned SHA-256), keeps the result on its volume, and lets the robot download it under

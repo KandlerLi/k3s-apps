@@ -66,7 +66,7 @@ VOICE, VOICES_KEPT = "21027", 20
 PLAIN_ORIGIN = "http://q.smart.360.cn:443"
 OWN_VOICE, OWN_BASE, OWN_FILE = "kehoo", "devoiceen", "Q045.mp3"
 OWN_SOUND = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/find.mp3"
-OWN_SHA256 = "a0410daa369b92184bb8265771dce33fd7204d0a859129dbff746f3ee7fec01e"
+OWN_SHA256 = "374708712664b92808b92514d540b3fea71cefd50c6310ad5f0e6abb696cdcb7"
 # No package is near this size; and how long a download may take, because the vendor's server can be slow.
 PACKAGE_MAX, DOWNLOAD_SECONDS = 20 << 20, 300
 # Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
