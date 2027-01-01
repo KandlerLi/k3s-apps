@@ -244,7 +244,6 @@ const texts = {
   "only while the robot is on its dock": ["nur, während der Roboter auf der Station steht", "seulement quand le robot est sur sa base", "solo con el robot en su base"],
   "the map has no cleaning ID": ["der Karte fehlt die Reinigungs-ID", "la carte n'a pas d'identifiant de nettoyage", "el mapa no tiene identificador de limpieza"],
   "unknown voice package": ["unbekannte Stimme", "voix inconnue", "voz desconocida"],
-  "the file is missing": ["die Datei fehlt", "le fichier est absent", "falta el archivo"],
   "unknown request": ["unbekannte Anfrage", "demande inconnue", "petición desconocida"],
   "remote control is already open": ["die Fernsteuerung ist schon offen", "la télécommande est déjà ouverte", "el control remoto ya está abierto"],
   "the tests come first": ["erst kommen die Tests", "les tests d'abord", "primero las pruebas"],
