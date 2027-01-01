@@ -4,6 +4,7 @@ import asyncio
 import base64
 import datetime
 import ipaddress
+import hashlib
 import json
 import math
 import os
@@ -50,6 +51,8 @@ PARTS, RESET, ZONES, MESSAGE, TOTALS = "21015", "21016", "21003", "20003", "2100
 PARTS_SECONDS = 600
 # The robot's own timers and its quiet hours, one list.
 TIMERS, SAVE_TIMERS = "21002", "21001"
+# Puts a saved map back, which the robot downloads from us under the cloud's name.
+CHANGE_MAP, MAP_PATH, MAPS_KEPT, MAP_SECONDS = "21025", "/robot-map/", 5, 300
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
 # The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
 SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
@@ -285,7 +288,7 @@ class Robot:
         self.push, self.outgoing = None, None
         # Our unacknowledged commands: when each was sent, or None for a refresh, which isn't logged.
         self.acks = {}
-        # The robot's last status and map. Memory only: the map is the floor plan of a home.
+        # The robot's last status and map. Memory only, unless the page saves it: the map is the floor plan of a home.
         self.status, self.map, self.map_version, self.refreshed = {}, None, 0, 0
         # The map's grid of walls, which changes during a cleaning.
         self.walls, self.walls_version = None, 0
@@ -299,6 +302,15 @@ class Robot:
         self.asked_parts, self.clock = set(), None
         # What the map's rooms or no-go zones were before our last change: infoType, map, list. And the robot's timers, when.
         self.before, self.timers = None, (None, 0)
+        # The last whole map report, the saved ones (the oldest first), and the one on offer to the robot: path, content, when.
+        self.full, self.maps, self.offer = None, [], None
+        try:
+            with open(self.maps_path()) as f:
+                self.maps = json.load(f)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            say(f"saved maps unreadable: {type(e).__name__}")
         # Kept on the volume: names for rooms, schedules, past cleanings, the robot's messages.
         self.names, self.schedules, self.history, self.messages = {}, [], [], []
         try:
@@ -315,12 +327,74 @@ class Robot:
 
     def save(self):
         try:
-            fd = os.open(self.path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump({k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages")}, f)
-            os.replace(self.path + ".new", self.path)
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
+
+    def write(self, path, value):
+        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(value, f)
+        os.replace(path + ".new", path)
+
+    def maps_path(self):
+        return os.path.join(os.path.dirname(self.path), "maps.json")
+
+    def save_map(self, spare=None):
+        """Keeps the current map. The oldest gives way, except the one to spare. ValueError if it isn't safe on the volume."""
+        if not self.full:
+            raise ValueError("no map yet")
+        maps = self.maps
+        if not maps or any(maps[-1]["data"].get(k) != self.full.get(k) for k in ("mapId", "map", "smartArea", "area")):
+            maps = [*maps, {"id": secrets.token_hex(8), "at": int(time.time()), "data": self.full}]
+        while len(maps) > MAPS_KEPT:
+            maps.remove(next(m for m in maps if m["id"] != spare))
+        self.write_maps(maps)
+
+    def write_maps(self, maps):
+        try:
+            self.write(self.maps_path(), maps)
+        except OSError as e:
+            say(f"maps not saved: {type(e).__name__}")
+            raise ValueError("the map could not be saved") from None
+        self.maps, self.details_version = maps, self.details_version + 1
+
+    def saved_map(self, choice):
+        found = next((m for m in self.maps if m["id"] == choice.get("id")), None)
+        if not found:
+            raise ValueError("unknown map")
+        return found
+
+    def new_map(self, name, choice):
+        """Puts a saved map back, or lets the robot forget its map. Saves the current one first."""
+        if self.mode not in DOCKED:
+            raise ValueError("only while the robot is on its dock")
+        if name == "rebuild":
+            self.save_map()
+            return SETTING, {"cmd": "cancleMap", "value": 0}
+        chosen = self.saved_map(choice)
+        data = chosen["data"]
+        clean_id = data.get("cleanId") or data.get("cleanId2")
+        if not isinstance(clean_id, str):
+            raise ValueError("the map has no cleaning ID")
+        if self.full:
+            self.save_map(chosen["id"])
+        content = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+        self.offer = MAP_PATH + secrets.token_urlsafe(24), content, time.time()
+        return CHANGE_MAP, {
+            "cmd": "changeMap",
+            "cleanId": clean_id,
+            "downUrl": f"https://q.smart.360.cn{self.offer[0]}",
+            "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
+        }
+
+    def offered(self, path):
+        """The map that the robot was told to download, for a few minutes."""
+        path = path.partition("?")[0]
+        if self.offer and secrets.compare_digest(path.encode(), self.offer[0].encode()) and time.time() - self.offer[2] < MAP_SECONDS:
+            say("saved map: downloaded")
+            return self.offer[1]
+        return None
 
     def keep(self):
         """Saves what the page shows, and tells the page to load it again."""
@@ -374,10 +448,13 @@ class Robot:
             data.ignore_connection = True
 
     def request(self, flow):
-        if flow.client_conn.sockname[1] != PAGE_PORT:
-            return
         from mitmproxy import http
 
+        if flow.client_conn.sockname[1] != PAGE_PORT:
+            if flow.request.path.startswith(MAP_PATH):
+                content = self.offered(flow.request.path)
+                flow.response = http.Response.make(404 if content is None else 200, content or b"", {"Content-Type": "application/json"})
+            return
         # Always answered here: nothing on this port may go anywhere else.
         request = flow.request
         status, kind, body = self.page(request.method, request.path, request.headers.get("sec-fetch-site"), request.get_text(strict=False))
@@ -399,8 +476,8 @@ class Robot:
         if (method, path) == ("GET", "/details"):
             return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        own = ("schedule", "unschedule")
-        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet"):
+        own = ("schedule", "unschedule", "savemap", "dropmap")
+        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
@@ -446,11 +523,20 @@ class Robot:
             "quiet": self.quiet_hours(),
             "history": self.history[::-1],
             "messages": self.messages[::-1],
+            "maps": [
+                {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
+                for m in self.maps[::-1]
+            ],
             "schedules": [{k: v for k, v in entry.items() if k != "last"} for entry in self.schedules],
         }
 
     def remember(self, name, choice):
         """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
+        if name == "savemap":
+            return self.save_map()
+        if name == "dropmap":
+            drop = self.saved_map(choice)
+            return self.write_maps([m for m in self.maps if m is not drop])
         if name == "unschedule":
             left = [entry for entry in self.schedules if entry["id"] != choice.get("id")]
             if len(left) == len(self.schedules):
@@ -530,6 +616,8 @@ class Robot:
             return ROOMS, self.edit_rooms(name, choice)
         if name == "undo":
             return self.undo()
+        if name in ("usemap", "rebuild"):
+            return self.new_map(name, choice)
         if name == "timers":
             return TIMERS, {}
         if name == "quiet":
@@ -831,6 +919,8 @@ class Robot:
             walls = dict(zip(("width", "height", "left", "top", "cell", "grid"), (*size, *numbers, unspaced(data["map"]))))
             if walls != self.walls:
                 self.walls, self.walls_version = walls, self.walls_version + 1
+            if isinstance(data.get("smartArea"), dict):
+                self.full = data
         if isinstance(data.get("smartArea"), dict):
             self.map_seen = time.time()
             kept = {k: data.get(k) for k in ("mapId", "cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
@@ -1018,8 +1108,12 @@ class Robot:
         # Shows soon whether it worked.
         if name == "reset":
             self.parts_asked = 0
-        if name in ("forbid", "room", "split", "merge", "undo"):
+        if name in ("forbid", "room", "split", "merge", "undo", "usemap", "rebuild"):
             self.refreshed = 0
+        if name in ("usemap", "rebuild"):
+            # It reports the new one; until then the old one must not be used.
+            self.map, self.walls, self.full, self.before = None, None, None, None
+            self.map_version, self.walls_version = self.map_version + 1, self.walls_version + 1
         self.transmit(info, data)
         return True
 
@@ -1330,6 +1424,37 @@ def demo():
         info, back = robot.command_for("undo", {})
         assert info == "30000" and [a["id"] for a in back["cmds"][0]["data"]["value"]] == [0, 4]
         assert [len(a["vertexs"]) for a in back["cmds"][0]["data"]["value"] if a["active"] == "line"] == [2]
+
+        # Saved maps: five at most, offered to the robot for a while; a new map only on the dock and with the old one saved.
+        before = robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version
+        smart = robot.map["smartArea"]
+        press = lambda name, **choice: robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0]  # noqa: E731
+        robot.full, robot.mode = None, "charge"
+        assert press("savemap") == 400 and press("rebuild") == 400
+        for n in range(7):
+            robot.learn_map({"mapId": n, "cleanId": "SECRET-7", "width": 2, "height": 1, "x_min": 0, "y_min": 0, "resolution": 0.05, "map": "AAAA", "smartArea": smart})
+            assert press("savemap") == press("savemap") == 200
+        assert [m["data"]["mapId"] for m in robot.maps] == [2, 3, 4, 5, 6] and Robot(robot.path).maps == robot.maps
+        assert os.stat(robot.maps_path()).st_mode & 0o777 == 0o600 and len(robot.details()["maps"][0]["rooms"]) == len(smart["value"])
+        oldest = robot.maps[0]["id"]
+        robot.learn_map({**robot.full, "mapId": 7})
+        info, change = robot.command_for("usemap", {"id": oldest})
+        url = change["downUrl"].removeprefix("https://q.smart.360.cn")
+        assert info == "21025" and [m["data"]["mapId"] for m in robot.maps] == [2, 4, 5, 6, 7]
+        assert hashlib.md5(robot.offered(url)).hexdigest() == change["md5"] and json.loads(robot.offered(url))["mapId"] == 2
+        assert robot.offered("/robot-map/x") is None
+        robot.offer = (*robot.offer[:2], time.time() - MAP_SECONDS)
+        assert robot.offered(url) is None
+        assert press("dropmap", id=oldest) == 200 and press("dropmap", id=oldest) == press("usemap", id=oldest) == 400
+        robot.mode = "pause"
+        assert press("rebuild") == press("usemap", id=robot.maps[0]["id"]) == 400
+        robot.mode = "charge"
+        assert robot.command_for("rebuild", {}) == ("21024", {"cmd": "cancleMap", "value": 0})
+        path, robot.path = robot.path, "/nowhere/state.json"
+        robot.learn_map({**robot.full, "mapId": 8})
+        assert press("rebuild") == 400
+        robot.path = path
+        robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version = before
 
         # Quiet hours keep the vendor app's timers.
         timer = {"active": True, "unlock": True, "startTime": 1, "odd": [1]}
