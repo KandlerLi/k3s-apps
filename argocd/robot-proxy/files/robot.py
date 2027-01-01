@@ -1,6 +1,8 @@
 """mitmproxy addon between the robot vacuum and its cloud, ADR 0043: relays the push channel, adds the control page's commands."""
 
+import asyncio
 import base64
+import datetime
 import ipaddress
 import json
 import math
@@ -9,6 +11,8 @@ import re
 import secrets
 import time
 import uuid
+import zlib
+import zoneinfo
 from urllib.parse import parse_qs
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -34,6 +38,7 @@ COMMANDS = {
     "continue": ("21017", {"cmd": "continue"}),
     "dock": ("21012", {"cmd": "start"}),
     "find": ("21020", {"ctrlCode": 3010}),
+    "restart": ("21024", {"cmd": "reboot", "value": 1000}),
 }
 START, ROOMS, POWER, SETTING, BATCH = "21005", "26100", "21022", "21024", "30000"
 STATUS, MAP = "20001", "20002"
@@ -41,6 +46,17 @@ STATUS, MAP = "20001", "20002"
 REFRESH = {"mainCmds": ["21014"], "cmds": [{"data": {}, "infoType": i} for i in ("21014", STATUS, "21008")]}
 # The robot then reports for about a minute by itself; asking again before that keeps the page live.
 REFRESH_SECONDS = 45
+PARTS, RESET, ZONES, MESSAGE, TOTALS = "21015", "21016", "21003", "20003", "21009"
+PARTS_SECONDS = 600
+PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
+# The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
+SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
+# Saving no-go zones replaces all of them, so the list on hand must be this fresh, in seconds.
+MAP_FRESH = 120
+ZONES_MAX, KEPT = 10, 50
+HOME = zoneinfo.ZoneInfo("Europe/Berlin")
+# How many minutes late a schedule may still start.
+LATE = 5
 # How long the robot may take to ask for the rooms of a cleaning that we started.
 ROOMS_SECONDS = 60
 # Only reports the state that the app shows, up to half a minute late.
@@ -163,6 +179,16 @@ def points(value):
     return [p[:2] for p in value or [] if isinstance(p, list) and len(p) >= 2 and all(type(n) in (int, float) for n in p[:2])]
 
 
+def form_fields(body, boundary):
+    """The fields of a multipart form. mitmproxy's own parser drops the line breaks out of a binary file."""
+    fields = {}
+    for part in (b"\r\n" + body).split(b"\r\n--" + boundary)[1:]:
+        head, _, value = part.partition(b"\r\n\r\n")
+        if name := re.search(rb'name="([^"]*)"', head):
+            fields[name[1].decode("latin-1")] = value
+    return fields
+
+
 def frame(kind, header):
     return b"\0\5" + kind.to_bytes(2) + len(header).to_bytes(2) + header
 
@@ -211,10 +237,17 @@ class Robot:
         self.run, self.trail, self.cleaning, self.on_the_way = None, [], (None, 0), False
         # Our last room cleaning, for when the robot asks for its rooms: cleaning ID, rooms, when.
         self.rooms = None
+        # When the map was last reported, and the worn parts asked for. What the page shows besides map and status.
+        self.map_seen, self.parts_asked, self.parts, self.details_version = 0, 0, None, 1
+        self.asked_parts, self.clock = set(), None
+        # Kept on the volume: names for rooms, schedules, past cleanings, the robot's messages.
+        self.names, self.schedules, self.history, self.messages = {}, [], [], []
         try:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
+            for name in ("names", "schedules", "history", "messages"):
+                setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
             say("state: none yet")
@@ -225,10 +258,56 @@ class Robot:
         try:
             fd = os.open(self.path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"key": self.key, "servers": self.servers, "sn": self.sn}, f)
+                json.dump({k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages")}, f)
             os.replace(self.path + ".new", self.path)
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
+
+    def keep(self):
+        """Saves what the page shows, and tells the page to load it again."""
+        self.details_version += 1
+        self.save()
+
+    def running(self):
+        self.clock = asyncio.get_running_loop().create_task(self.watch_the_clock())
+
+    def done(self):
+        if self.clock:
+            self.clock.cancel()
+
+    async def watch_the_clock(self):
+        while True:
+            await asyncio.sleep(20)
+            try:
+                self.tick(datetime.datetime.now(HOME))
+            except Exception as e:
+                say(f"schedule: {type(e).__name__}")
+
+    def tick(self, now):
+        """Starts the cleanings that are due."""
+        today = now.date().isoformat()
+        for entry in self.schedules:
+            hour, minute = map(int, entry["time"].split(":"))
+            late = now.hour * 60 + now.minute - hour * 60 - minute
+            if now.weekday() not in entry["days"] or entry["last"] == today or not 0 <= late < LATE:
+                continue
+            if self.mode in (*MOVING, "pause"):
+                say("schedule: left out, the robot is busy")
+            else:
+                if time.time() - self.refreshed > 60:
+                    # The rooms need its current map, so this starts at the next tick.
+                    self.refreshed = 0
+                    self.refresh()
+                    return
+                name = "start" if entry["ids"] is None else "rooms"
+                try:
+                    if not self.send("schedule", *self.command_for(name, entry)):
+                        continue
+                except ValueError as e:
+                    say(f"schedule: not started, {e}")
+                    continue
+            entry["last"] = today
+            self.keep()
 
     def tls_clienthello(self, data):
         # The tcp listeners serve the vendor app; without this mitmproxy decrypts them too.
@@ -258,14 +337,21 @@ class Robot:
             return 200, "application/json", json.dumps(self.walls)
         if method == "GET" and (start := re.fullmatch(r"/trail/(\d{1,7})", path)):
             return 200, "application/json", json.dumps({"run": self.run, "points": self.trail[int(start[1]) :]})
+        if (method, path) == ("GET", "/details"):
+            return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        if method != "POST" or name not in (*COMMANDS, "start", "rooms", "zone", "power", "volume"):
+        own = ("name", "schedule", "unschedule")
+        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
             return 403, "text/plain", "only from the control page"
         try:
-            info, data = self.command_for(name, json.loads(text or "{}"))
+            choice = json.loads(text or "{}")
+            if name in own:
+                self.remember(name, choice)
+                return 200, "text/plain", "saved"
+            info, data = self.command_for(name, choice)
         except (ValueError, TypeError, AttributeError) as e:
             return 400, "text/plain", str(e)
         return (200, "text/plain", "sent") if self.send(name, info, data) else (503, "text/plain", "not sent")
@@ -289,23 +375,77 @@ class Robot:
             "walls": self.walls_version,
             "run": self.run,
             "trail": len(self.trail),
+            "details": self.details_version,
+            "switches": {name: bool(self.status[key]) for name, (key, _) in SWITCHES.items() if type(self.status.get(key)) is int},
+            "totals": [number("allArea"), number("allTime"), number("counts")],
         }
+
+    def details(self):
+        return {
+            "parts": self.parts,
+            "history": self.history[::-1],
+            "messages": self.messages[::-1],
+            "schedules": [{k: v for k, v in entry.items() if k != "last"} for entry in self.schedules],
+        }
+
+    def remember(self, name, choice):
+        """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
+        if name == "name":
+            text = choice.get("name")
+            if choice.get("id") not in {room["id"] for room in self.known_rooms()} or not isinstance(text, str) or len(text) > 30:
+                raise ValueError("unknown room or too long a name")
+            self.names.pop(self.room_key(choice["id"]), None)
+            if text.strip():
+                self.names[self.room_key(choice["id"])] = text.strip()
+            self.map_version += 1
+        elif name == "unschedule":
+            left = [entry for entry in self.schedules if entry["id"] != choice.get("id")]
+            if len(left) == len(self.schedules):
+                raise ValueError("unknown schedule")
+            self.schedules = left
+        else:
+            at, days, ids = choice.get("time"), choice.get("days"), choice.get("ids")
+            if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+                raise ValueError("the time is HH:MM")
+            if not isinstance(days, list) or not days or any(type(d) is not int or not 0 <= d <= 6 for d in days):
+                raise ValueError("choose at least one day")
+            if len(self.schedules) >= 20:
+                raise ValueError("too many schedules")
+            # Checks rooms and passes.
+            self.command_for("start" if ids is None else "rooms", choice)
+            now = datetime.datetime.now(HOME)
+            self.schedules.append({
+                "id": max((entry["id"] for entry in self.schedules), default=0) + 1,
+                "time": at,
+                "days": sorted(set(days)),
+                "ids": ids,
+                "passes": choice.get("passes", 1),
+                # Not today if the time has just passed.
+                "last": now.date().isoformat() if at <= f"{now:%H:%M}" else None,
+            })
+        self.keep()
+
+    def room_key(self, number):
+        return f"{self.map.get('mapId')}:{number}"
 
     def floor_plan(self):
         plan = self.map or {}
         return {
             "rooms": [
-                {"id": room["id"], "name": room_name(room.get("name")), "points": points(room.get("vertexs"))}
+                {"id": room["id"], "name": self.names.get(self.room_key(room["id"])) or room_name(room.get("name")), "points": points(room.get("vertexs"))}
                 for room in self.known_rooms()
             ],
             # The list also holds the rectangle of the last zone cleaning. A virtual wall is two points, filled up with zeros.
             "blocked": [
-                points(a.get("vertexs"))[: 2 if a["active"] == "line" else None]
-                for a in plan.get("area") or []
-                if isinstance(a, dict) and a.get("active") in ("forbid", "line")
+                {"id": a.get("id"), "wall": a["active"] == "line", "points": points(a.get("vertexs"))[: 2 if a["active"] == "line" else None]}
+                for a in self.forbidden()
             ],
             "dock": next(iter(points([plan.get("chargeHandlePos")])), None),
         }
+
+    def forbidden(self):
+        areas = (self.map or {}).get("area")
+        return [a for a in areas if isinstance(a, dict) and a.get("active") in ("forbid", "line")] if isinstance(areas, list) else []
 
     def known_rooms(self):
         rooms = ((self.map or {}).get("smartArea") or {}).get("value")
@@ -323,13 +463,23 @@ class Robot:
             if type(choice.get("value")) is not int or not 0 <= choice["value"] <= 10:
                 raise ValueError("volume is 0 to 10")
             return SETTING, {"cmd": "setVolume", "value": choice["value"]}
+        if name == "switch":
+            if choice.get("name") not in SWITCHES or type(choice.get("on")) is not bool:
+                raise ValueError("unknown switch")
+            return SETTING, {"cmd": SWITCHES[choice["name"]][1], "value": int(choice["on"])}
+        if name == "reset":
+            if choice.get("part") not in PART_NAMES:
+                raise ValueError("unknown part")
+            return RESET, {choice["part"]: 0}
+        if name == "forbid":
+            return BATCH, self.new_forbidden(choice)
         passes = choice.get("passes", 1)
         if type(passes) is not int or passes not in (1, 2):
             raise ValueError("one or two passes")
         if name == "start":
             return START, {"mode": "smartClean", "globalCleanTimes": passes}
         if name == "zone":
-            return BATCH, self.zone_cleaning(choice.get("corners"), passes)
+            return BATCH, self.zone_cleaning(choice.get("zones"), passes)
         ids = choice.get("ids")
         known = {room["id"] for room in self.known_rooms()}
         if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in known for i in ids) or len(set(ids)) != len(ids):
@@ -343,35 +493,80 @@ class Robot:
         self.rooms = clean_id, setting, time.time()
         return ROOMS, {"cleanid": clean_id, "cmd": "start", "mapId": 0, "mapUrl": ""}
 
-    def zone_cleaning(self, corners, passes):
-        """What the vendor app sends for one rectangle. It leaves the stored no-go zones (21003) alone."""
+    def rectangle(self, corners, flat=False):
+        """Two corners as left, top, right, bottom; flat ones are walls, which keep their direction."""
         if not isinstance(corners, list) or len(corners) != 4 or any(type(n) is not int for n in corners):
-            raise ValueError("a zone is two corners: x, y, x, y")
+            raise ValueError("two corners: x, y, x, y")
         if not self.walls or not self.map or type(self.map.get("mapId")) is not int:
             raise ValueError("no map yet")
         (left, right), (top, bottom) = sorted(corners[::2]), sorted(corners[1::2])
         edges = [(self.walls[start] * 1000, (self.walls[start] + self.walls[size] * self.walls["cell"]) * 1000)
                  for start, size in (("left", "width"), ("top", "height"))]
-        if min(right - left, bottom - top) < ZONE_MIN:
-            raise ValueError("the zone is too small")
+        if math.hypot(right - left, bottom - top) < ZONE_MIN if flat else min(right - left, bottom - top) < ZONE_MIN:
+            raise ValueError("too small")
         if left < edges[0][0] or right > edges[0][1] or top < edges[1][0] or bottom > edges[1][1]:
-            raise ValueError("the zone is outside the map")
-        used = [a["id"] for a in self.map.get("area") or [] if isinstance(a, dict) and type(a.get("id")) is int]
-        number = max(used, default=-1) + 1
-        area = {
-            "vertexs": [[right, top], [left, top], [left, bottom], [right, bottom]],
-            "active": "depth" if passes == 2 else "normal",
-            "name": f"rect{number}",
-            "tag": "",
-            "id": number,
-            "mode": "default",
-        }
+            raise ValueError("outside the map")
+        return corners if flat else (left, top, right, bottom)
+
+    def rectangles(self, value, flat=False):
+        if not isinstance(value, list) or len(value) > ZONES_MAX:
+            raise ValueError(f"at most {ZONES_MAX} zones")
+        return [self.rectangle(corners, flat) for corners in value]
+
+    def free_number(self):
+        return max((a["id"] for a in self.map.get("area") or [] if isinstance(a, dict) and type(a.get("id")) is int), default=-1) + 1
+
+    def zone_cleaning(self, zones, passes):
+        """What the vendor app sends for rectangles. It leaves the stored no-go zones alone."""
+        zones = self.rectangles(zones)
+        if not zones:
+            raise ValueError("no zone")
+        areas = [
+            {
+                "vertexs": [[right, top], [left, top], [left, bottom], [right, bottom]],
+                "active": "depth" if passes == 2 else "normal",
+                "name": f"rect{number}",
+                "tag": "",
+                "id": number,
+                "mode": "default",
+            }
+            for number, (left, top, right, bottom) in enumerate(zones, self.free_number())
+        ]
         return {
             "cmds": [
-                {"infoType": "21023", "data": {"mapId": self.map["mapId"], "cleanId": [-2], "extraAreas": [area]}},
+                {"infoType": "21023", "data": {"mapId": self.map["mapId"], "cleanId": [-2], "extraAreas": areas}},
                 {"infoType": START, "data": {"mode": "reAppointClean"}},
             ],
             "mainCmds": [START],
+        }
+
+    def new_forbidden(self, choice):
+        """All no-go zones and walls after a change: the robot only takes the whole list."""
+        zones, walls = self.rectangles(choice.get("zones", [])), self.rectangles(choice.get("walls", []), flat=True)
+        if not self.map or type(self.map.get("mapId")) is not int or time.time() - self.map_seen > MAP_FRESH:
+            raise ValueError("no fresh map, try again in a minute")
+        # The others go back as the robot reported them.
+        kept = [{k: v for k, v in a.items() if k != "mapId"} for a in self.forbidden()]
+        for a in kept:
+            if a["active"] == "line":
+                a["vertexs"] = a["vertexs"][:2]
+        if "remove" in choice:
+            if type(choice["remove"]) is not int or choice["remove"] not in [a.get("id") for a in kept]:
+                raise ValueError("unknown no-go zone")
+            kept = [a for a in kept if a.get("id") != choice["remove"]]
+        elif not zones and not walls:
+            raise ValueError("nothing to change")
+        number, tag = self.free_number(), next((a["tag"] for a in self.forbidden() if a.get("tag")), "forever")
+        new = [("forbid", f"rect{n}", [[r, t], [l, t], [l, b], [r, b]]) for n, (l, t, r, b) in enumerate(zones, number)]
+        new += [("line", f"LineForbid{n}", [[a, b], [c, d]]) for n, (a, b, c, d) in enumerate(walls, number + len(zones))]
+        for n, (active, name, corners) in enumerate(new, number):
+            kept.append({"active": active, "forbidType": "all", "id": n, "tag": tag, "name": name, "mode": "default", "relativeRoom": -1, "vertexs": corners})
+        return {
+            "cmds": [
+                {"infoType": ZONES, "data": {"mapId": self.map["mapId"], "value": kept}},
+                {"infoType": "21023", "data": {"mapId": self.map["mapId"], "cleanId": [*(a["id"] for a in kept), -1], "extraAreas": []}},
+            ],
+            "mainCmds": [""],
         }
 
     def choose_rooms(self, flow):
@@ -401,6 +596,9 @@ class Robot:
         if now - self.refreshed >= REFRESH_SECONDS:
             self.refreshed = now
             self.transmit(BATCH, REFRESH, logged=False)
+        elif now - self.parts_asked >= PARTS_SECONDS:
+            self.parts_asked = now
+            self.transmit(PARTS, "", logged=False)
         # Never for the trail: the robot restarted after each of our own MAP_POLL queries.
 
     def learn(self, message):
@@ -416,6 +614,17 @@ class Robot:
             self.track(data)
         elif info == MAP:
             self.learn_map(data)
+        elif info == PARTS:
+            parts = {name: data[name] for name in PART_NAMES if type(data.get(name)) is int}
+            if parts and parts != self.parts:
+                self.parts, self.details_version = parts, self.details_version + 1
+        elif info == TOTALS:
+            self.status["counts"] = data.get("counts")
+        elif info == MESSAGE:
+            code = (data.get("msg") if isinstance(data.get("msg"), dict) else {}).get("code") or data.get("code")
+            if type(code) is int and code:
+                self.messages = [*self.messages, {"at": int(time.time()), "code": code}][-KEPT:]
+                self.keep()
 
     def track(self, status):
         """Draws the trail from the positions that the robot reports while it is on its way."""
@@ -424,6 +633,7 @@ class Robot:
             if self.on_the_way and mode in DOCKED:
                 say(f"trail: {len(self.trail)} points")
                 self.on_the_way = False
+                self.log_cleaning(status)
             return
         self.on_the_way = True
         seconds = seconds if type(seconds) is int else 0
@@ -437,6 +647,39 @@ class Robot:
         # Its reports stop after a minute, and the trail should be whole even if no page is open.
         self.refresh()
 
+    def log_cleaning(self, status):
+        area, seconds, kind = status.get("cleanArea"), status.get("cleanTime"), status.get("lastSubMode")
+        if type(area) is not int or type(seconds) is not int or not seconds:
+            return
+        # After charging in between the same cleaning goes on.
+        before = self.history[:-1] if self.history and self.history[-1]["run"] == self.run else self.history
+        entry = {"run": self.run, "at": int(time.time()), "area": area, "seconds": seconds, "kind": kind if isinstance(kind, str) else None}
+        self.history = [*before, entry][-KEPT:]
+        self.keep()
+
+    def learn_record(self, fields):
+        """The finished cleaning, which the robot uploads as a file. Takes the exact trail from it, if it is one."""
+        raw = fields.pop("datafile", b"")
+        sizes = {k: shape(v.decode("utf-8", "replace"), k) for k, v in fields.items() if re.fullmatch(r"\w{1,30}", k)}
+        say(f"record: {json.dumps(sizes)[:600]}, file of {len(raw)} bytes, starts with {raw[:4].hex()}")
+        for unpacked in (lambda: raw, lambda: zlib.decompress(raw, 47), lambda: base64.b64decode(raw, validate=True)):
+            try:
+                record = json.loads(unpacked())
+                break
+            except (ValueError, zlib.error):
+                continue
+        else:
+            return
+        say(f"record: file {json.dumps(shape(record))[:900]}")
+        for level in (record, inner(record)):
+            trail = points(level.get("posArray")) if isinstance(level, dict) else []
+            if len(trail) > max(1, len(self.trail)):
+                self.run, self.trail = (self.run or int(time.time())) + 1, trail[:TRAIL_MAX]
+                if self.history:
+                    self.history[-1]["run"] = self.run
+                say(f"trail: {len(trail)} points from the record")
+                return
+
     def learn_map(self, data):
         size = data.get("width"), data.get("height")
         numbers = [data.get(k) for k in ("x_min", "y_min", "resolution")]
@@ -449,6 +692,7 @@ class Robot:
             if walls != self.walls:
                 self.walls, self.walls_version = walls, self.walls_version + 1
         if isinstance(data.get("smartArea"), dict):
+            self.map_seen = time.time()
             kept = {k: data.get(k) for k in ("mapId", "cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
             if kept != self.map:
                 self.map, self.map_version = kept, self.map_version + 1
@@ -460,14 +704,14 @@ class Robot:
         except (KeyError, ValueError):
             data = None
         info = str(data.get("infoType")) if isinstance(data, dict) else None
-        # A batch is answered as a whole. Our own refresh is one too, so only the answer with a start in it counts.
+        # A batch is answered as a whole. Our own refresh is one too, so only the answer to what we sent counts.
         parts = [data, *(p for p in inner(data).get("cmds") or [] if isinstance(p, dict))]
-        answered = info == self.asked and (info != BATCH or any(str(p.get("infoType")) == START for p in parts) or inner(data).get("code"))
+        answered = info == self.asked and (info != BATCH or any(str(p.get("infoType")) in self.asked_parts for p in parts) or inner(data).get("code"))
         if path == "/clean/cmd/response" and answered:
             # No code or 0 if the robot does it.
             code = next((c for p in parts if (c := inner(p).get("code"))), None)
             if info == BATCH:
-                say(f"reply to the zone: {json.dumps(shape(data))[:600]}")
+                say(f"reply to the batch: {json.dumps(shape(data))[:600]}")
             say(f"reply to own command: {info} {'done' if code is None else f'refused, code {shape(code)}'}")
             self.asked, self.refused = None, code if isinstance(code, int) else None
         elif (path, info) not in self.seen and len(self.seen) < 30:
@@ -494,6 +738,11 @@ class Robot:
         say(f"{flow.request.method} {flow.request.host}{path} -> {flow.response.status_code}")
         if path in ("/clean/dev/event", "/clean/cmd/response"):
             self.report(path, flow.request.get_text(strict=False) or "")
+            if boundary := re.search(r'multipart/form-data.*boundary="?([^";]+)', flow.request.headers.get("content-type", "")):
+                try:
+                    self.learn_record(form_fields(flow.request.get_content(strict=False) or b"", boundary[1].encode()))
+                except Exception as e:
+                    say(f"record: not readable, {type(e).__name__}")
         elif path == "/clean/dev/register":
             key = push_key(flow.response.get_text(strict=False))
             say(f"registration: key {'missing' if key is None else 'unchanged' if key == self.key else 'new'}")
@@ -625,6 +874,12 @@ class Robot:
             return False
         say(f"own command: {name}")
         self.asked, self.refused = info, None
+        self.asked_parts = {part["infoType"] for part in data["cmds"]} if info == BATCH else set()
+        # Shows soon whether it worked.
+        if name == "reset":
+            self.parts_asked = 0
+        if name == "forbid":
+            self.refreshed = 0
         self.transmit(info, data)
         return True
 
@@ -636,7 +891,7 @@ class Robot:
         self.acks[ack] = time.time() if logged else None
         # Like the cloud's own numbers, so that its next command still comes after ours.
         self.sequence = max(self.sequence + 1, sequence_at(time.time()))
-        if info != ROOMS:
+        if info != ROOMS and data != "":
             # Text, not an object: the robot acknowledges an object but ignores it. Only the room cleaning is an object.
             data = json.dumps(data, separators=(",", ":"))
         # The robot doesn't check these two IDs.
@@ -737,7 +992,9 @@ def demo():
         robot.report("/clean/dev/event", "data=" + quote(json.dumps({"infoType": 20002, "data": home})))
         plan = json.loads(robot.page("GET", "/map", None)[2])
         assert [(r["id"], r["name"]) for r in plan["rooms"]] == [(4, "Küche"), (5, "Flur"), (6, "")]
-        assert plan["blocked"] == [[[0, 0], [9, 0], [9, 9]], [[1, 1], [5, 1]]] and plan["dock"] == [1, 2] and "SECRET" not in json.dumps(plan)
+        assert plan["blocked"] == [
+            {"id": 0, "wall": False, "points": [[0, 0], [9, 0], [9, 9]]}, {"id": 4, "wall": True, "points": [[1, 1], [5, 1]]}]
+        assert plan["dock"] == [1, 2] and "SECRET" not in json.dumps(plan)
 
         # Between two cloud commands it leaves at once, and only its own acknowledgement is held back.
         for name, choice, info, data in (
@@ -814,9 +1071,10 @@ def demo():
 
         logged = len(lines)
         assert robot.page("GET", "/walls", None)[2] == "null"
-        assert asked()[0] == "30000" and asked() is None
+        assert asked()[0] == "30000" and asked() == ("21015", "") and asked() is None
         assert len(lines) == logged
-        assert {k: v for k, v in state().items() if v is not None} == {"missing": [], "map": 1, "walls": 0, "trail": 0}
+        assert {k: v for k, v in state().items() if v is not None} == {
+            "missing": [], "map": 1, "walls": 0, "trail": 0, "details": 1, "switches": {}, "totals": [None, None, None]}
 
         # The trail follows the reported positions, goes on after charging, and starts over with a new cleaning.
         def moves(mode, clean_id, seconds, *pos):
@@ -849,7 +1107,7 @@ def demo():
 
         # A zone: the vendor app's command for one rectangle, with a number that no zone on the map has.
         def zone(corners, passes=1):
-            return robot.page("POST", "/command/zone", "same-origin", json.dumps({"corners": corners, "passes": passes}))[0]
+            return robot.page("POST", "/command/zone", "same-origin", json.dumps({"zones": [corners], "passes": passes}))[0]
 
         assert zone([0, 0, 900, 900]) == 400
         robot.learn({"infoType": 20002, "data": {**grid, "width": 100, "height": 100}})
@@ -864,6 +1122,87 @@ def demo():
             "vertexs": [[0, 500], [-1000, 500], [-1000, 2000], [0, 2000]], "active": "depth", "name": "rect5", "tag": "", "id": 5, "mode": "default"}]
         for odd in (None, [], [0, 0, 1000], [0, 0, 1000, "9"], [0, 0, 1000, 1e3], [0, 0, 1000, 299], [0, 0, 9000, 1000], [0, -9, 1000, 1000]):
             assert zone(odd) == 400, odd
+        assert robot.page("POST", "/command/zone", "same-origin", '{"zones":[]}')[0] == 400
+        assert [a["id"] for a in robot.zone_cleaning([[0, 0, 500, 500], [0, 0, 400, 400]], 1)["cmds"][0]["data"]["extraAreas"]] == [5, 6]
+
+        # No-go zones: the robot takes only the whole list, so a change must carry the others along, and never the last zone.
+        def forbid(**choice):
+            return [(a["id"], a["active"], a["vertexs"]) for a in robot.command_for("forbid", choice)[1]["cmds"][0]["data"]["value"]]
+
+        old = [(0, "forbid", [[0, 0], [9, 0], [9, 9]]), (4, "line", [[1, 1], [5, 1]])]
+        box = [[500, 0], [0, 0], [0, 400], [500, 400]]
+        assert forbid(zones=[[0, 0, 500, 400]], walls=[[900, 0, 0, 0]]) == [*old, (5, "forbid", box), (6, "line", [[900, 0], [0, 0]])]
+        assert forbid(remove=0) == old[1:] and forbid(remove=4) == old[:1]
+        sent = robot.command_for("forbid", {"remove": 0})[1]
+        assert sent["cmds"][1]["data"] == {"mapId": 3, "cleanId": [4, -1], "extraAreas": []} and sent["mainCmds"] == [""]
+        assert robot.forbidden()[1]["vertexs"][2] == [0, 0]
+        for choice in ({}, {"remove": 1}, {"remove": None}, {"zones": [[0, 0, 9, 9]]}, {"walls": [[0, 0, 100, 0]]}, {"zones": [[0, 0, 500, 500]] * 11}):
+            assert robot.page("POST", "/command/forbid", "same-origin", json.dumps(choice))[0] == 400, choice
+        robot.map_seen -= MAP_FRESH + 1
+        assert robot.page("POST", "/command/forbid", "same-origin", '{"remove":0}')[0] == 400
+        robot.map_seen = time.time()
+
+        # Switches and worn parts: only these, since the same command can delete the map.
+        assert robot.command_for("switch", {"name": "led", "on": False}) == ("21024", {"cmd": "setledswitch", "value": 0})
+        assert robot.command_for("reset", {"part": "filter"}) == ("21016", {"filter": 0})
+        for name, choice in (("switch", {"name": "cancleMap", "on": True}), ("switch", {"name": "led", "on": 1}), ("reset", {"part": "mapId"})):
+            assert robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0] == 400
+        assert not injected
+
+        # Names stay here and belong to a map.
+        def own(command, /, **choice):
+            return robot.page("POST", f"/command/{command}", "same-origin", json.dumps(choice))[0]
+
+        assert own("name", id=6, name=" Büro ") == 200 and robot.floor_plan()["rooms"][2]["name"] == "Büro"
+        assert own("name", id=6, name="") == 200 and robot.floor_plan()["rooms"][2]["name"] == ""
+        assert own("name", id=7, name="x") == 400 and own("name", id=6, name="x" * 31) == 400
+
+        # Schedules: on their days, up to five minutes late, once a day, not while it is busy.
+        for choice in ({"time": "25:00", "days": [0]}, {"time": "09:00", "days": []}, {"time": "09:00", "days": [7]}, {"time": "09:00", "days": [0], "ids": [99]}):
+            assert own("schedule", **choice) == 400, choice
+        assert own("schedule", time="09:00", days=[0, 2], ids=[6, 4], passes=2) == 200
+        entry = robot.schedules[0]
+        entry["last"] = None
+        monday = datetime.datetime(2027, 1, 4, 9, 0)
+
+        def starts(minutes, mode="charge"):
+            robot.mode = mode
+            robot.tick(monday + datetime.timedelta(minutes=minutes))
+            if not injected:
+                return None
+            ((_, ack, body),) = frames(bytearray(injected.pop()))
+            relay(True, frame(ACK, ack))
+            return decrypt(key, json.loads(body[16:])["data"])["infoType"]
+
+        assert starts(-1) is None and starts(LATE) is None and starts(24 * 60) is None
+        robot.refreshed = 0
+        assert starts(0) == "30000" and starts(1) == "26100" and robot.rooms[1]["activeIds"] == [6, 4] and starts(2) is None
+        assert starts(2 * 24 * 60, "sweep") is None and starts(2 * 24 * 60 + 1) is None and starts(7 * 24 * 60) == "26100"
+        assert [s["time"] for s in json.loads(robot.page("GET", "/details", None)[2])["schedules"]] == ["09:00"]
+        assert Robot(robot.path).schedules == robot.schedules
+        assert own("unschedule", id=1) == 200 and not robot.schedules and own("unschedule", id=1) == 400
+
+        # What it reports about itself. The same cleaning is listed once, even with charging in between.
+        robot.learn({"infoType": 21015, "data": {"filter": 3600, "sensors": 0, "junk": "x"}})
+        robot.learn({"infoType": 20003, "data": {"level": 1, "code": 0, "msg": {"code": -2406, "message": "x"}}})
+        robot.history, robot.run = [], 77
+        for seconds in (60, 90):
+            robot.log_cleaning({"cleanArea": 2, "cleanTime": seconds, "lastSubMode": "area"})
+        told = json.loads(robot.page("GET", "/details", None)[2])
+        assert told["parts"] == {"filter": 3600, "sensors": 0} and told["messages"][0]["code"] == -2406
+        assert [(h["seconds"], h["kind"]) for h in told["history"]] == [(90, "area")]
+        for packed in (bytes, zlib.compress, base64.b64encode):
+            robot.trail = []
+            robot.learn_record({"sn": b"SECRET", "datafile": packed(b'{"posArray":[[1,2],[3,4],[5,6]],"name":"SECRET"}')})
+            assert robot.trail == [[1, 2], [3, 4], [5, 6]] and robot.history[-1]["run"] == robot.run, packed
+        robot.learn_record({"datafile": b"\x00junk"})
+        binary = b"\x1f\r\n\n--B\r\n"
+        form = b'--B\r\nContent-Disposition: form-data; name="sn"\r\n\r\nX\r\n--B\r\nContent-Disposition: form-data; name="datafile"; filename="a"\r\n\r\n'
+        assert form_fields(form + binary + b"\r\n--B--\r\n", b"B") == {"sn": b"X", "datafile": binary}
+        robot.trail = []
+
+        robot.refreshed = robot.parts_asked = time.time() + 999
+        robot.asked, robot.asked_parts = "30000", {"21023", "21005"}
         # The answer to our refresh is a batch too, and not the zone's.
         for answer, asked_still, refused in (
             ({"cmds": [{"infoType": 20001, "data": {"mode": "charge"}}]}, True, None),
@@ -879,7 +1218,8 @@ def demo():
         status = {"mode": "pause", "elec": 80, "vol": 3, "workNoisy": "auto", "pos": [7, 8], "errorState": [0], "cleanArea": 2, "cleanTime": 90}
         batch = {"infoType": 30000, "data": {"cmds": [None, {"infoType": 20001, "data": status}]}}
         robot.report("/clean/cmd/response", "data=" + json.dumps(batch))
-        assert {**state(), "age": 0, "map": 0} == {
+        assert {**state(), "age": 0, "map": 0, "details": 0} == {
+            "details": 0, "switches": {}, "totals": [None, None, None],
             "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
             "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0, "walls": 2, "run": robot.run, "trail": len(robot.trail),
         }
