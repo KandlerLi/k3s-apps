@@ -184,6 +184,12 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `robot`, behind Authelia) on its own port, and puts the page's commands into the
   push channel. The robot acknowledges commands that it then ignores, so the page
   shows the state the robot reports; the log shows its replies to our commands.
+  While the page is open, the proxy asks the robot for its status and map if it
+  hasn't reported for 30 seconds. The map (rooms, no-go zones) stays in memory
+  and out of the log. A room cleaning's command names no rooms: the robot asks
+  the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
+  our own command the proxy puts the page's rooms into that answer. Cleanings
+  started in the vendor app keep the cloud's answer.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and

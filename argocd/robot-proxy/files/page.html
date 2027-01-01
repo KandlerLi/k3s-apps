@@ -11,13 +11,38 @@
     @media (prefers-color-scheme: dark) { :root { --bg: #14161a; --fg: #eaeaea; --muted: #a3a3a3; --accent: #a695d6; --border: #2a2d33; --card: #1c1f24; } }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
-    main { max-width: 28rem; margin: 0 auto; padding: 2rem 1.5rem; }
+    main { max-width: 30rem; margin: 0 auto; padding: 1.25rem 1rem; }
     h1 { margin: 0 0 1rem; font-size: 1.5rem; }
-    section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+    section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+    h2 { margin: 0; font-size: 1rem; }
     p { margin: 0; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    .row + .row { margin-top: 1rem; }
+    .wrap { flex-wrap: wrap; }
+    #battery { white-space: nowrap; }
     #mode { font-size: 1.6rem; font-weight: 600; color: var(--accent); }
     #detail, #result { color: var(--muted); font-size: .95rem; }
-    #result { min-height: 1.6em; }
+    #result { min-height: 1.6em; margin-bottom: 1rem; }
+    #map { display: block; width: 100%; max-height: 60vh; margin-bottom: .75rem; }
+    .room { cursor: pointer; outline: none; }
+    .room polygon { fill: var(--accent); fill-opacity: .16; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+    .room:hover polygon, .room:focus-visible polygon { stroke: var(--accent); stroke-width: 3; }
+    .room[aria-checked=true] polygon { fill-opacity: .75; }
+    .room text { fill: var(--fg); font-size: 340px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+    .room[aria-checked=true] text { fill: var(--bg); font-weight: 700; }
+    .blocked { fill: #d33; fill-opacity: .4; pointer-events: none; }
+    #dock { fill: #2a9d6f; pointer-events: none; }
+    #robot { fill: var(--accent); stroke: var(--bg); stroke-width: 60; pointer-events: none; }
+    .choice { display: flex; }
+    .choice button { min-height: 2.75rem; padding: 0 .8rem; border-radius: 0; margin-left: -1px; font-weight: 400; }
+    .choice button:first-child { border-radius: .75rem 0 0 .75rem; }
+    .choice button:last-child { border-radius: 0 .75rem .75rem 0; }
+    .choice button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+    #power { flex: 1 1 16rem; }
+    #power button { flex: 1 1 auto; padding: 0 .4rem; }
+    input[type=range] { flex: 1; min-width: 0; min-height: 2.75rem; accent-color: var(--accent); }
+    .small { min-height: 2.75rem; padding: 0 1rem; }
+    [hidden] { display: none !important; }
     .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
     button { min-height: 4rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
     button:hover, button:focus-visible { border-color: var(--accent); color: var(--accent); }
@@ -27,29 +52,124 @@
 <body>
   <main>
     <h1>Robot vacuum</h1>
-    <section aria-live="polite">
-      <p id="mode">…</p>
+    <section>
+      <div class="row"><p id="mode" aria-live="polite">…</p><p id="battery"></p></div>
       <p id="detail"></p>
     </section>
+    <section id="rooms" hidden>
+      <svg id="map" role="group" aria-label="Rooms"></svg>
+      <div class="row"><p id="selection"></p><button class="small" id="clear" hidden>Clear</button></div>
+    </section>
     <div class="buttons">
-      <button data-command="start" disabled>Start</button>
-      <button data-command="pause" disabled>Pause</button>
-      <button data-command="continue" disabled>Continue</button>
-      <button data-command="dock" disabled>Return to dock</button>
+      <button class="needs-robot" id="start" disabled>Clean whole home</button>
+      <button class="needs-robot" data-command="dock" disabled>Return to dock</button>
+      <button class="needs-robot" data-command="pause" disabled>Pause</button>
+      <button class="needs-robot" data-command="continue" disabled>Continue</button>
     </div>
     <p id="result" role="status"></p>
+    <section>
+      <div class="row"><h2>Passes</h2><div class="choice" id="passes" role="group" aria-label="Passes">
+        <button data-passes="1" aria-pressed="true">×1</button><button data-passes="2" aria-pressed="false">×2</button>
+      </div></div>
+      <div class="row wrap"><h2>Suction</h2><div class="choice" id="power" role="group" aria-label="Suction">
+        <button class="needs-robot" data-power="quiet" disabled>Quiet</button><button class="needs-robot" data-power="auto" disabled>Standard</button><button class="needs-robot" data-power="strong" disabled>Strong</button><button class="needs-robot" data-power="max" disabled>Max</button>
+      </div></div>
+      <div class="row"><h2><label for="volume">Volume</label></h2><input class="needs-robot" id="volume" type="range" min="0" max="10" disabled><button class="small needs-robot" data-command="find" disabled>Find robot</button></div>
+    </section>
   </main>
   <script>
     const names = { sweep: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
     const byId = (id) => document.getElementById(id);
-    const buttons = [...document.querySelectorAll("button")];
+    const controls = [...document.querySelectorAll(".needs-robot")];
 
-    let last = "", refusedIn = null;
+    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0;
 
     function show(mode, detail, usable) {
       byId("mode").textContent = mode;
       byId("detail").textContent = detail;
-      for (const button of buttons) button.disabled = !usable;
+      for (const control of controls) control.disabled = !usable;
+      if (!usable) byId("battery").textContent = "";
+    }
+
+    function svg(tag, attributes, parent) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      parent?.append(element);
+      return element;
+    }
+
+    // The robot's x axis points left on the vendor app's map.
+    const place = ([x, y]) => [-x, y];
+    const roomName = (room) => /^(unnamed)?$/i.test(room.name) ? "Unnamed room" : room.name;
+
+    function toggle(id) {
+      selected = selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id];
+      showSelection();
+    }
+
+    function showSelection() {
+      for (const element of document.querySelectorAll(".room")) {
+        const room = rooms.find(({ id }) => id === Number(element.dataset.id)), order = selected.indexOf(room.id) + 1;
+        element.setAttribute("aria-checked", order > 0);
+        element.querySelector("text").textContent = order || (roomName(room) === "Unnamed room" ? "" : room.name);
+      }
+      const names = selected.map((id, i) => `${i + 1}. ${roomName(rooms.find((room) => room.id === id))}`);
+      byId("selection").textContent = names.join(", ") || "Tap rooms to clean only those, in that order.";
+      byId("clear").hidden = !selected.length;
+      byId("start").textContent = !selected.length ? "Clean whole home" : selected.length === 1 ? "Clean 1 room" : `Clean ${selected.length} rooms`;
+    }
+
+    async function draw(version) {
+      const answer = await fetch("map", { redirect: "manual", cache: "no-store" });
+      if (!answer.ok) return;
+      const plan = await answer.json(), map = byId("map");
+      rooms = plan.rooms.filter((room) => room.points.length > 2);
+      selected = selected.filter((id) => rooms.some((room) => room.id === id));
+      map.replaceChildren();
+      for (const room of rooms) {
+        const corners = room.points.map(place);
+        const group = svg("g", { class: "room", role: "checkbox", tabindex: 0, "aria-label": roomName(room), "data-id": room.id }, map);
+        svg("polygon", { points: corners.join(" ") }, group);
+        const middle = [0, 1].map((axis) => {
+          const values = corners.map((corner) => corner[axis]);
+          return (Math.min(...values) + Math.max(...values)) / 2;
+        });
+        svg("text", { x: middle[0], y: middle[1] }, group);
+        group.addEventListener("click", () => toggle(room.id));
+        group.addEventListener("keydown", (event) => {
+          if (event.key !== " " && event.key !== "Enter") return;
+          event.preventDefault();
+          toggle(room.id);
+        });
+      }
+      for (const area of plan.blocked) svg("polygon", { class: "blocked", points: area.map(place).join(" ") }, map);
+      if (plan.dock) {
+        const [x, y] = place(plan.dock);
+        svg("rect", { id: "dock", x: x - 200, y: y - 200, width: 400, height: 400, rx: 80 }, map);
+      }
+      svg("circle", { id: "robot", r: 170, visibility: "hidden" }, map);
+      byId("rooms").hidden = !rooms.length;
+      const xs = rooms.flatMap((room) => room.points.map((p) => -p[0])), ys = rooms.flatMap((room) => room.points.map((p) => p[1]));
+      if (rooms.length) {
+        const left = Math.min(...xs) - 200, top = Math.min(...ys) - 200;
+        map.setAttribute("viewBox", `${left} ${top} ${Math.max(...xs) + 200 - left} ${Math.max(...ys) + 200 - top}`);
+      }
+      showSelection();
+      drawn = version;
+    }
+
+    function showStatus(state) {
+      byId("battery").textContent = state.battery === null ? "" : `Battery ${state.battery} %`;
+      for (const button of byId("power").children) button.setAttribute("aria-pressed", button.dataset.power === state.power);
+      // Until the robot has reported the new volume, the old one would pull the slider back.
+      if (state.volume !== null && Date.now() - changedVolume > 10000) byId("volume").value = state.volume;
+      const robot = byId("robot");
+      if (robot && state.position) {
+        const [x, y] = place(state.position);
+        robot.setAttribute("cx", x);
+        robot.setAttribute("cy", y);
+        robot.setAttribute("visibility", "visible");
+      }
     }
 
     async function refresh() {
@@ -70,26 +190,42 @@
         }
         if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
         const age = state.age === null ? "The robot has not reported a state yet." : `Reported ${state.age < 90 ? state.age + " s" : Math.round(state.age / 60) + " min"} ago.`;
-        show(state.mode ? names[state.mode] ?? state.mode : "State unknown", age, true);
+        const details = [age];
+        if (["sweep", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(`${state.area ?? 0} m² in ${Math.round(state.seconds / 60)} min.`);
+        if (state.error !== null) details.unshift(`The robot reports a problem (code ${state.error}).`);
+        show(state.mode ? names[state.mode] ?? state.mode : "State unknown", details.join(" "), true);
+        if (state.map !== drawn) await draw(state.map);
+        showStatus(state);
       } catch {
         show("Proxy not reachable", "The robot can't be controlled right now.", false);
       }
     }
 
-    for (const button of buttons) button.addEventListener("click", async () => {
+    async function send(label, command, choice = {}) {
       last = "";
       refusedIn = null;
-      byId("result").textContent = `${button.textContent}: sending …`;
+      byId("result").textContent = `${label}: sending …`;
       try {
-        const answer = await fetch(`command/${button.dataset.command}`, { method: "POST", redirect: "manual" });
+        const answer = await fetch(`command/${command}`, { method: "POST", redirect: "manual", body: JSON.stringify(choice) });
         // Only means that it reached the robot; whether it obeys shows in the state, a refusal in the next refresh.
-        if (answer.ok) last = button.textContent;
-        byId("result").textContent = `${button.textContent}: ${answer.ok ? "sent" : "not sent"}`;
+        if (answer.ok) last = label;
+        byId("result").textContent = `${label}: ${answer.ok ? "sent" : "not sent"}`;
       } catch {
-        byId("result").textContent = `${button.textContent}: not sent`;
+        byId("result").textContent = `${label}: not sent`;
       }
       setTimeout(refresh, 1000);
+    }
+
+    for (const button of document.querySelectorAll("[data-command]")) button.addEventListener("click", () => send(button.textContent, button.dataset.command));
+    for (const button of byId("power").children) button.addEventListener("click", () => send(`Suction ${button.textContent}`, "power", { mode: button.dataset.power }));
+    for (const button of byId("passes").children) button.addEventListener("click", () => {
+      passes = Number(button.dataset.passes);
+      for (const other of byId("passes").children) other.setAttribute("aria-pressed", other === button);
     });
+    byId("volume").addEventListener("input", () => { changedVolume = Date.now(); });
+    byId("volume").addEventListener("change", (event) => send(`Volume ${event.target.value}`, "volume", { value: Number(event.target.value) }));
+    byId("clear").addEventListener("click", () => { selected = []; showSelection(); });
+    byId("start").addEventListener("click", () => send(byId("start").textContent, selected.length ? "rooms" : "start", selected.length ? { ids: selected, passes } : { passes }));
 
     refresh();
     setInterval(() => document.hidden || refresh(), 3000);

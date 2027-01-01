@@ -22,13 +22,20 @@ PING, PONG, COMMAND, ACK = 0, 1, 3, 4
 PRODUCT = 60008
 # The app asks for the map every second or two while it is open.
 MAP_POLL = "21011"
-# The control page's commands: infoType and data. The start cleans the whole home.
+# The control page's commands without a choice: infoType and data.
 COMMANDS = {
-    "start": ("21005", {"mode": "smartClean", "globalCleanTimes": 1}),
     "pause": ("21017", {"cmd": "pause"}),
     "continue": ("21017", {"cmd": "continue"}),
     "dock": ("21012", {"cmd": "start"}),
+    "find": ("21020", {"ctrlCode": 3010}),
 }
+START, ROOMS, POWER, SETTING, BATCH = "21005", "26100", "21022", "21024", "30000"
+STATUS, MAP = "20001", "20002"
+# What the app sends when it opens: the robot answers with its status and reports its map.
+REFRESH = {"mainCmds": ["21014"], "cmds": [{"data": {}, "infoType": i} for i in ("21014", STATUS, "21008")]}
+REFRESH_SECONDS = 30
+# How long the robot may take to ask for the rooms of a cleaning that we started.
+ROOMS_SECONDS = 60
 # Only reports the state that the app shows, up to half a minute late.
 APP_STATE = "21006"
 # The cloud's sequence numbers: 2^21 per millisecond since this many milliseconds before 1970 (measured, ADR 0043).
@@ -132,6 +139,18 @@ def inner(message):
     return data if isinstance(data, dict) else {}
 
 
+def room_name(text):
+    """Names are base64."""
+    try:
+        return base64.b64decode(text, validate=True).decode().strip()
+    except (TypeError, ValueError):
+        return ""
+
+
+def points(value):
+    return [p[:2] for p in value or [] if isinstance(p, list) and len(p) >= 2 and all(type(n) in (int, float) for n in p[:2])]
+
+
 def frame(kind, header):
     return b"\0\5" + kind.to_bytes(2) + len(header).to_bytes(2) + header
 
@@ -167,8 +186,14 @@ class Robot:
         self.seen = set()
         # The infoType of our last command until the robot replies to it, and the code if it refused.
         self.asked, self.refused = None, None
-        # The open push channel, and our own command: its frame, its acknowledgement, when it left.
-        self.push, self.outgoing, self.ack, self.sent = None, None, None, 0
+        # The open push channel, and our own command while it waits to leave.
+        self.push, self.outgoing = None, None
+        # Our unacknowledged commands: when each was sent, or None for a refresh, which isn't logged.
+        self.acks = {}
+        # The robot's last status and map. Memory only: the map is the floor plan of a home.
+        self.status, self.map, self.map_version, self.refreshed = {}, None, 0, 0
+        # Our last room cleaning, for when the robot asks for its rooms: cleaning ID, rooms, when.
+        self.rooms = None
         try:
             with open(state) as f:
                 saved = json.load(f)
@@ -199,23 +224,136 @@ class Robot:
         from mitmproxy import http
 
         # Always answered here: nothing on this port may go anywhere else.
-        status, kind, body = self.page(flow.request.method, flow.request.path, flow.request.headers.get("sec-fetch-site"))
+        request = flow.request
+        status, kind, body = self.page(request.method, request.path, request.headers.get("sec-fetch-site"), request.get_text(strict=False))
         flow.response = http.Response.make(status, body, {"Content-Type": kind, "Cache-Control": "no-store", "Content-Security-Policy": CSP})
 
-    def page(self, method, path, site):
+    def page(self, method, path, site, text=""):
         if (method, path) == ("GET", "/"):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")) as f:
                 return 200, "text/html; charset=utf-8", f.read()
         if (method, path) == ("GET", "/state"):
-            age = None if self.reported is None else int(time.time() - self.reported)
-            return 200, "application/json", json.dumps({"mode": self.mode, "age": age, "refused": self.refused, "missing": self.missing()})
+            self.refresh()
+            return 200, "application/json", json.dumps(self.state())
+        if (method, path) == ("GET", "/map"):
+            return 200, "application/json", json.dumps(self.floor_plan())
         name = path.removeprefix("/command/")
-        if method != "POST" or name not in COMMANDS:
+        if method != "POST" or name not in (*COMMANDS, "start", "rooms", "power", "volume"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
             return 403, "text/plain", "only from the control page"
-        return (200, "text/plain", "sent") if self.send(name) else (503, "text/plain", "not sent")
+        try:
+            info, data = self.command_for(name, json.loads(text or "{}"))
+        except (ValueError, TypeError, AttributeError) as e:
+            return 400, "text/plain", str(e)
+        return (200, "text/plain", "sent") if self.send(name, info, data) else (503, "text/plain", "not sent")
+
+    def state(self):
+        number = lambda name: self.status[name] if type(self.status.get(name)) is int else None  # noqa: E731
+        errors = self.status.get("errorState")
+        return {
+            "mode": self.mode,
+            "age": None if self.reported is None else int(time.time() - self.reported),
+            "refused": self.refused,
+            "missing": self.missing(),
+            "battery": number("elec"),
+            "area": number("cleanArea"),
+            "seconds": number("cleanTime"),
+            "power": self.status.get("workNoisy"),
+            "volume": number("vol"),
+            "error": next((e for e in errors if type(e) is int and e), None) if isinstance(errors, list) else None,
+            "position": next(iter(points([self.status.get("pos")])), None),
+            "map": self.map_version,
+        }
+
+    def floor_plan(self):
+        plan = self.map or {}
+        return {
+            "rooms": [
+                {"id": room["id"], "name": room_name(room.get("name")), "points": points(room.get("vertexs"))}
+                for room in self.known_rooms()
+            ],
+            "blocked": [points(a.get("vertexs")) for a in plan.get("area") or [] if isinstance(a, dict)],
+            "dock": next(iter(points([plan.get("chargeHandlePos")])), None),
+        }
+
+    def known_rooms(self):
+        rooms = ((self.map or {}).get("smartArea") or {}).get("value")
+        return [r for r in rooms if isinstance(r, dict) and type(r.get("id")) is int] if isinstance(rooms, list) else []
+
+    def command_for(self, name, choice):
+        """infoType and data; ValueError if the page's choice isn't one the robot offers."""
+        if name in COMMANDS:
+            return COMMANDS[name]
+        if name == "power":
+            if choice.get("mode") not in ("quiet", "auto", "strong", "max"):
+                raise ValueError("unknown suction power")
+            return POWER, {"cmd": choice["mode"]}
+        if name == "volume":
+            if type(choice.get("value")) is not int or not 0 <= choice["value"] <= 10:
+                raise ValueError("volume is 0 to 10")
+            return SETTING, {"cmd": "setVolume", "value": choice["value"]}
+        passes = choice.get("passes", 1)
+        if type(passes) is not int or passes not in (1, 2):
+            raise ValueError("one or two passes")
+        if name == "start":
+            return START, {"mode": "smartClean", "globalCleanTimes": passes}
+        ids = choice.get("ids")
+        known = {room["id"] for room in self.known_rooms()}
+        if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in known for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("unknown rooms")
+        clean_id = self.map.get("cleanId") or self.map.get("cleanId2")
+        if not isinstance(clean_id, str):
+            raise ValueError("the map has no cleaning ID")
+        # The command names no room: the robot asks the cloud for them, and choose_rooms() answers.
+        rooms = [{**r, "cleanTimes": passes} if r.get("id") in ids else r for r in self.map["smartArea"]["value"]]
+        setting = {**self.map["smartArea"], "value": rooms, "activeIds": ids, "autoOrder": False, "cleanTimes": passes}
+        self.rooms = clean_id, setting, time.time()
+        return ROOMS, {"cleanid": clean_id, "cmd": "start", "mapId": 0, "mapUrl": ""}
+
+    def choose_rooms(self, flow):
+        """Puts our rooms into the cloud's answer if the robot asks for the cleaning that we started."""
+        question = parse_qs(f"{flow.request.path.partition('?')[2]}&{flow.request.get_text(strict=False) or ''}")
+        asked = next((v[0] for k, v in question.items() if k.lower() == "cleanid"), None)
+        # Later it could be a scheduled cleaning that asks.
+        if not self.rooms or asked != self.rooms[0] or time.time() - self.rooms[2] > ROOMS_SECONDS:
+            return
+        try:
+            answer = json.loads(flow.response.get_text(strict=False))
+        except (TypeError, ValueError):
+            answer = None
+        answer = answer if isinstance(answer, dict) else {}
+        data = answer.get("data") if isinstance(answer.get("data"), dict) else {}
+        # The cloud may hold no setting for this cleaning, so its error must not reach the robot.
+        answer.update(errno=0, errmsg="", data={**data, "areaSetting": json.dumps(self.rooms[1], separators=(",", ":"))})
+        flow.response.status_code = 200
+        flow.response.text = json.dumps(answer, separators=(",", ":"))
+        say(f"area setting: answered with our {len(self.rooms[1]['activeIds'])} rooms")
+
+    def refresh(self):
+        """Asks the robot for news while a page is open and it hasn't reported anything by itself."""
+        now = time.time()
+        fresh = self.map and self.status and now - (self.reported or 0) < REFRESH_SECONDS
+        if fresh or now - self.refreshed < REFRESH_SECONDS or self.missing() or self.outgoing:
+            return
+        self.refreshed = now
+        self.transmit(BATCH, REFRESH, logged=False)
+
+    def learn(self, message):
+        """Takes status and map out of a report, or out of each part of an answer to a batch."""
+        data = inner(message)
+        info = str(message.get("infoType")) if isinstance(message, dict) else None
+        if info == BATCH:
+            for part in data.get("cmds") or []:
+                self.learn(part)
+        elif info == STATUS:
+            self.status = {**self.status, **data}
+            self.set_mode(data.get("mode"), True)
+        elif info == MAP and isinstance(data.get("smartArea"), dict):
+            kept = {k: data.get(k) for k in ("cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
+            if kept != self.map:
+                self.map, self.map_version = kept, self.map_version + 1
 
     def report(self, path, text):
         """The robot's own messages to the cloud: a form whose field data is JSON."""
@@ -231,10 +369,8 @@ class Robot:
             self.asked, self.refused = None, code if isinstance(code, int) else None
         elif (path, info) not in self.seen and len(self.seen) < 30:
             self.seen.add((path, info))
-            say(f"first {path}: {json.dumps(shape(data))[:3000]}")
-        # Only at the top: a map report has areas with a mode of their own.
-        if path == "/clean/dev/event":
-            self.set_mode(inner(data).get("mode"), True)
+            say(f"first {path}: {json.dumps(shape(data))[:600]}")
+        self.learn(data)
 
     def set_mode(self, mode, own):
         if isinstance(mode, str) and re.fullmatch(r"\w{1,16}", mode) and (own or not self.own_report):
@@ -260,7 +396,9 @@ class Robot:
             self.redirect_push(flow)
         elif path == "/clean/record/getAreaSetting":
             # Probably the rooms that the app selected: the robot asks for this right after a 26100.
+            # This copy is the cloud's own answer, before ours goes in.
             self.outline_areas(flow.request.get_text(strict=False) or "", flow.response.get_text(strict=False) or "")
+            self.choose_rooms(flow)
 
     def outline_areas(self, question, answer):
         try:
@@ -324,11 +462,11 @@ class Robot:
             for kind, header, body in frames(buffers[message.from_client]):
                 if kind == COMMAND:
                     self.command(body)
-                elif kind == ACK and self.ack and header == self.ack:
-                    say(f"own command: acknowledged after {(time.time() - self.sent) * 1000:.0f} ms")
+                elif kind == ACK and header in self.acks:
+                    if sent := self.acks.pop(header):
+                        say(f"own command: acknowledged after {(time.time() - sent) * 1000:.0f} ms")
                     # The cloud never sent this number.
                     message.content = message.content.replace(frame(ACK, header), b"")
-                    self.ack = None
         except Exception as e:
             say(f"push channel: stopped reading along: {type(e).__name__}")
             flow.metadata["buffers"] = self.push = None
@@ -338,8 +476,12 @@ class Robot:
             self.left()
 
     def left(self):
-        self.outgoing, self.sent = None, time.time()
-        say("own command: sent")
+        self.outgoing = None
+        # Only the newest can have been waiting.
+        ack = next(reversed(self.acks))
+        if self.acks[ack] is not None:
+            self.acks[ack] = time.time()
+            say("own command: sent")
 
     def command(self, body):
         # 8 bytes sequence number, 4 bytes product, 4 bytes length, then JSON.
@@ -356,6 +498,9 @@ class Robot:
                 say(f"command: {json.dumps(shape(data))}")
             if data.get("infoType") == APP_STATE:
                 self.set_mode(inner(data).get("mode"), False)
+            if data.get("infoType") == ROOMS:
+                # The app started its own room cleaning, so its rooms count.
+                self.rooms = None
             if data.get("sn") and data["sn"] != self.sn:
                 self.sn = data["sn"]
                 self.save()
@@ -366,25 +511,32 @@ class Robot:
         known = {"key": self.key, "serial number": self.sn, "connection to the robot": self.push}
         return [name for name, value in known.items() if not value]
 
-    def send(self, name):
+    def send(self, name, info, data):
         if self.missing() or self.outgoing:
             say(f"own command: {name} not sent, {'missing: ' + ', '.join(self.missing()) if self.missing() else 'another one is waiting'}")
             return False
         say(f"own command: {name}")
-        self.ack = f"ack:{secrets.randbelow(90000) + 10000}".encode()
+        self.asked, self.refused = info, None
+        self.transmit(info, data)
+        return True
+
+    def transmit(self, info, data, logged=True):
+        ack = f"ack:{secrets.randbelow(90000) + 10000}".encode()
+        # Some may never be acknowledged.
+        self.acks = dict(list(self.acks.items())[-20:])
+        self.acks.pop(ack, None)
+        self.acks[ack] = time.time() if logged else None
         # Like the cloud's own numbers, so that its next command still comes after ours.
         self.sequence = max(self.sequence + 1, sequence_at(time.time()))
-        info, data = COMMANDS[name]
-        # Text, not an object: the robot acknowledges an object but ignores it.
-        data = json.dumps(data, separators=(",", ":"))
-        self.asked, self.refused = info, None
+        if info != ROOMS:
+            # Text, not an object: the robot acknowledges an object but ignores it. Only the room cleaning is an object.
+            data = json.dumps(data, separators=(",", ":"))
         # The robot doesn't check these two IDs.
         extend = {"taskid": str(uuid.uuid4()), "usid": secrets.token_hex(16)}
         self.outgoing = command_frame(
-            self.key, self.sequence, self.ack, {"data": data, "extend": extend, "infoType": info, "sn": self.sn}
+            self.key, self.sequence, ack, {"data": data, "extend": extend, "infoType": info, "sn": self.sn}
         )
         self.inject(self.push, self.outgoing)
-        return True
 
     def inject(self, flow, content):
         from mitmproxy import ctx
@@ -402,11 +554,14 @@ class Robot:
     def closed(self, flow, why):
         say(f"push channel: {why}")
         if self.push is flow:
-            self.push = self.outgoing = self.ack = None
+            self.push = self.outgoing = None
+            self.acks = {}
 
 
 def demo():
     import tempfile
+    from types import SimpleNamespace
+    from urllib.parse import quote
 
     assert push_key('{"errno": 0, "data": {"pushKey": "k"}}') == "k"
     assert push_key('{"errno": 1, "data": null}') is None and push_key("<html>") is None
@@ -453,7 +608,7 @@ def demo():
 
         robot.inject = lambda flow, content: injected.append(relay(False, content))
         injected = []
-        assert not robot.send("dock") and "missing: key, serial number" in lines[-1] and not injected
+        assert not robot.send("dock", *COMMANDS["dock"]) and "missing: key, serial number" in lines[-1] and not injected
         assert relay(False, command) == command and lines[-1] == "command: not readable, no key"
 
         robot.key, robot.servers = key, ["8.8.8.8"]
@@ -463,16 +618,59 @@ def demo():
         again = Robot(robot.path)
         assert (again.key, again.servers, again.sn) == (key, ["8.8.8.8"], "SECRET")
 
+        # An invented home; the robot sends it like this.
+        home = {"cleanId": "SECRET-7", "area": [{"vertexs": [[0, 0], [9, 0], [9, 9]], "mode": "default"}], "chargeHandlePos": [1, 2], "map": "x"}
+        home["smartArea"] = {"mapId": 3, "activeIds": [5], "value": [
+            {"id": i, "name": base64.b64encode(n.encode()).decode(), "vertexs": [[0, 0], [5, 0], [5, 5]], "cleanTimes": 0}
+            for i, n in ((4, "Küche"), (5, "Flur"), (6, ""))]}
+        robot.report("/clean/dev/event", "data=" + quote(json.dumps({"infoType": 20002, "data": home})))
+        plan = json.loads(robot.page("GET", "/map", None)[2])
+        assert [(r["id"], r["name"]) for r in plan["rooms"]] == [(4, "Küche"), (5, "Flur"), (6, "")]
+        assert plan["blocked"] == [[[0, 0], [9, 0], [9, 9]]] and plan["dock"] == [1, 2] and "SECRET" not in json.dumps(plan)
+
         # Between two cloud commands it leaves at once, and only its own acknowledgement is held back.
-        for name, (info, data) in COMMANDS.items():
-            assert robot.page("POST", f"/command/{name}", "same-origin")[0] == 200
+        for name, choice, info, data in (
+            *((name, {}, *command) for name, command in COMMANDS.items()),
+            ("start", {"passes": 2}, "21005", {"mode": "smartClean", "globalCleanTimes": 2}),
+            ("power", {"mode": "max"}, "21022", {"cmd": "max"}),
+            ("volume", {"value": 0}, "21024", {"cmd": "setVolume", "value": 0}),
+            ("rooms", {"ids": [6, 4], "passes": 2}, "26100", {"cleanid": "SECRET-7", "cmd": "start", "mapId": 0, "mapUrl": ""}),
+        ):
+            assert robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0] == 200
             ((kind, ack, body),) = frames(bytearray(injected.pop()))
             sent = decrypt(key, json.loads(body[16:])["data"])
             assert sent["infoType"] == info and sent["sn"] == "SECRET"
-            assert isinstance(sent["data"], str) and json.loads(sent["data"]) == data
+            assert sent["data"] == data if name == "rooms" else json.loads(sent["data"]) == data
             assert int.from_bytes(body[:8]) > 7 << 40
             other = frame(ACK, b"ack:1")
             assert relay(True, other + frame(ACK, ack)) == other and "acknowledged" in lines[-1]
+
+        # The robot's question after a room cleaning gets our rooms, even if the cloud has none; any other the cloud's answer.
+        def asks(clean_id, answer='{"errno":1,"data":null}'):
+            flow = SimpleNamespace(
+                request=SimpleNamespace(path="/clean/record/getAreaSetting", get_text=lambda strict: f"sn=SECRET&cleanId={clean_id}"),
+                response=SimpleNamespace(status_code=200, text=answer, get_text=lambda strict: answer),
+            )
+            robot.choose_rooms(flow)
+            return json.loads(flow.response.text)
+
+        assert asks("SECRET-6") == {"errno": 1, "data": None}
+        answer = asks("SECRET-7")
+        setting = json.loads(answer["data"]["areaSetting"])
+        assert answer["errno"] == 0 and setting["activeIds"] == [6, 4] and setting["mapId"] == 3 and not setting["autoOrder"]
+        assert [r["cleanTimes"] for r in setting["value"]] == [2, 0, 2]
+        robot.rooms = *robot.rooms[:2], time.time() - ROOMS_SECONDS - 1
+        assert asks("SECRET-7")["errno"] == 1
+
+        # Nothing but the robot's own choices gets through.
+        for name, text in (
+            ("rooms", "{}"), ("rooms", '{"ids":[]}'), ("rooms", '{"ids":[7]}'), ("rooms", '{"ids":[4,4]}'), ("rooms", '{"ids":["4"]}'),
+            ("rooms", '{"ids":[4],"passes":3}'), ("start", '{"passes":true}'), ("start", "[]"), ("start", "{"),
+            ("power", '{"mode":"reboot"}'), ("power", '{"mode":[]}'), ("volume", '{"value":11}'), ("volume", '{"value":"3"}'),
+        ):
+            assert robot.page("POST", f"/command/{name}", "same-origin", text)[0] == 400, (name, text)
+        assert not injected
+
         # A number seen in a capture, and when.
         assert abs((sequence_at(1798733348) - (0x5BF06E6C << 32)) >> 21) < 5000
 
@@ -493,11 +691,25 @@ def demo():
         def state():
             return json.loads(robot.page("GET", "/state", None)[2])
 
-        assert state() == {"mode": None, "age": None, "refused": None, "missing": []}
+        # Nothing reported yet: it asks the robot, but not at every refresh of the page, and not in the log.
+        logged = len(lines)
+        assert {k: v for k, v in state().items() if v is not None} == {"missing": [], "map": 1}
+        ((_, ack, body),) = frames(bytearray(injected.pop()))
+        assert decrypt(key, json.loads(body[16:])["data"])["infoType"] == "30000"
+        assert relay(True, frame(ACK, ack)) == b"" and state() and not injected and len(lines) == logged
         robot.set_mode("charge", False)
         robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
         robot.set_mode("charge", False)
         assert state()["mode"] == "sweep"
+        status = {"mode": "pause", "elec": 80, "vol": 3, "workNoisy": "auto", "pos": [7, 8], "errorState": [0], "cleanArea": 2, "cleanTime": 90}
+        batch = {"infoType": 30000, "data": {"cmds": [None, {"infoType": 20001, "data": status}]}}
+        robot.report("/clean/cmd/response", "data=" + json.dumps(batch))
+        assert {**state(), "age": 0, "map": 0} == {
+            "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
+            "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0,
+        }
+        robot.report("/clean/dev/event", 'data={"infoType":20001,"data":{"mode":"sweep","errorState":[12]}}')
+        assert state()["error"] == 12
         robot.outline_areas("sn=SECRET&cleanid=SECRET-1", '{"errno":0,"data":{"area":"[{\\"id\\":4,\\"name\\":\\"SECRET\\"}]"}}')
         assert "cleanid" in lines[-1] and "id" in lines[-1] and "4" in lines[-1]
         robot.outline_areas("", "<html>")
@@ -505,13 +717,13 @@ def demo():
         # A map report's areas have a mode too; the robot sends infoType as a number and data as an object.
         robot.report("/clean/dev/event", 'data={"infoType":20002,"data":{"area":[{"mode":"default"}]}}')
         assert state()["mode"] == "sweep"
-        robot.send("start")
+        robot.send("start", *robot.command_for("start", {}))
         injected.clear()
         robot.report("/clean/cmd/response", 'data={"infoType":21011,"data":{"code":-1}}')
         assert state()["refused"] is None
         robot.report("/clean/cmd/response", 'data={"infoType":21005,"data":{"code":-3}}')
         assert state()["refused"] == -3 and "refused, code -3" in lines[-1]
-        robot.send("dock")
+        robot.send("dock", *COMMANDS["dock"])
         injected.clear()
         robot.report("/clean/cmd/response", 'data={"infoType":21012,"data":{"code":0}}')
         assert state()["refused"] is None and "done" in lines[-1]
@@ -521,14 +733,14 @@ def demo():
 
         # In the middle of one it waits for the end.
         relay(False, command[:50])
-        assert robot.send("dock") and injected.pop() == b"" and robot.outgoing
+        assert robot.send("dock", *COMMANDS["dock"]) and injected.pop() == b"" and robot.outgoing
         rest = relay(False, command[50:])
         assert rest.startswith(command[50:]) and len(frames(bytearray(command[:50] + rest))) == 2 and not robot.outgoing
 
         robot.key = "another key 1234"
         assert relay(False, command) == command and "not readable" in lines[-1]
         relay(False, b"junk junk")
-        assert not robot.send("dock") and "missing: connection to the robot" in lines[-1]
+        assert not robot.send("dock", *COMMANDS["dock"]) and "missing: connection to the robot" in lines[-1]
 
 
 if __name__ == "__main__":
