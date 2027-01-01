@@ -255,6 +255,11 @@ in `k3s-bootstrap`'s `argocd.tf`.
   package. The proxy checks the content, never unpacks it to disk, and keeps up to five in
   `/data`. So a voice with a real person's recordings stays out of this public repository;
   it has no backup, so keep the file.
+  For a look at what the robot uploads besides its cloud commands, `log3.jia.360.cn` and
+  `upload.smart.360.cn` pass through the proxy too: it relays them and keeps copies in
+  `/tmp/uploads` (at most 24 MB, gone with the Pod). They can hold identifiers, so the log only
+  names their size. Meant to be removed after that look. `ota3.jia.360.cn`, probably the firmware
+  updates, is blocked in Blocky.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and

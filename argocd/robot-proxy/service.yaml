@@ -18,5 +18,13 @@ spec:
     port: 9443
   - name: app-lookup
     port: 9444
+  - name: robot-log
+    port: 8446
+  - name: robot-record
+    port: 8447
+  - name: app-log
+    port: 9446
+  - name: app-record
+    port: 9447
   selector:
     app: robot-proxy

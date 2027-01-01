@@ -52,6 +52,14 @@ spec:
       protocol: TCP
     - port: 9444
       protocol: TCP
+    - port: 8446
+      protocol: TCP
+    - port: 8447
+      protocol: TCP
+    - port: 9446
+      protocol: TCP
+    - port: 9447
+      protocol: TCP
   podSelector:
     matchLabels:
       app: robot-proxy

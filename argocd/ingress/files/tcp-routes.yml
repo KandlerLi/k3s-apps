@@ -14,6 +14,18 @@ routers:
     priority: 100
     service: robot-lookup
     tls: {}
+  robot-log:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.24`) && HostSNI(`log3.jia.360.cn`)
+    priority: 100
+    service: robot-log
+    tls: {}
+  robot-record:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.24`) && HostSNI(`upload.smart.360.cn`)
+    priority: 100
+    service: robot-record
+    tls: {}
   # The push channel is not TLS, and only a route without tls matches that.
   robot-push:
     entryPoints: [websecure]
@@ -32,9 +44,25 @@ routers:
     priority: 10
     service: robot-app-lookup
     tls: {passthrough: true}
+  robot-app-log:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.0/24`) && HostSNI(`log3.jia.360.cn`)
+    priority: 10
+    service: robot-app-log
+    tls: {passthrough: true}
+  robot-app-record:
+    entryPoints: [websecure]
+    rule: ClientIP(`192.168.178.0/24`) && HostSNI(`upload.smart.360.cn`)
+    priority: 10
+    service: robot-app-record
+    tls: {passthrough: true}
 services:
   robot-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:8443"}]}}
   robot-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:8444"}]}}
   robot-push: {loadBalancer: {servers: [{address: "robot-proxy-svc:8445"}]}}
+  robot-log: {loadBalancer: {servers: [{address: "robot-proxy-svc:8446"}]}}
+  robot-record: {loadBalancer: {servers: [{address: "robot-proxy-svc:8447"}]}}
+  robot-app-log: {loadBalancer: {servers: [{address: "robot-proxy-svc:9446"}]}}
+  robot-app-record: {loadBalancer: {servers: [{address: "robot-proxy-svc:9447"}]}}
   robot-app-api: {loadBalancer: {servers: [{address: "robot-proxy-svc:9443"}]}}
   robot-app-lookup: {loadBalancer: {servers: [{address: "robot-proxy-svc:9444"}]}}
