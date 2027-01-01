@@ -185,7 +185,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   push channel. The robot acknowledges commands that it then ignores, so the page
   shows the state the robot reports; the log shows its replies to our commands.
   While the page is open, the proxy asks the robot for its status and map every 45
-  seconds, and for new points of its trail every few seconds while it is on its way.
+  seconds. It never asks for the trail (`21011`): the robot restarted after each of
+  the proxy's own queries, so the page shows a trail only while the vendor app asks for it.
   The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
