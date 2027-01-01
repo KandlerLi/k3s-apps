@@ -144,7 +144,7 @@
       main > section:is([data-views=clean], [data-views=remote], #new-plan) { grid-area: 2 / 3; }
       #result { grid-area: 3 / 3; margin-bottom: .75rem; }
       .buttons { grid-area: 4 / 3; align-self: start; display: grid; grid-template-columns: 1fr 1fr; }
-      #unhide, .buttons .main:first-child:not([hidden]) { grid-column: 1 / -1; }
+      #old-zones, #unhide, .buttons .main:first-child:not([hidden]) { grid-column: 1 / -1; }
       #frame.chase { perspective: 900px; }
       #tiles { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
     }
@@ -248,8 +248,7 @@
     </div>
     <div class="row" id="back" hidden><button class="small" aria-label="Back to the toolbox"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button><h2></h2></div>
     <section data-views="maps">
-      <button class="small" id="keep"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Save the current map</span></button>
-      <p class="muted">Keeps the last five, with their rooms and no-go zones.</p>
+      <p class="muted">The robot backs its map up by itself from time to time, and this page keeps the last six. Only on its dock can it load one.</p>
       <ul id="maps"></ul>
     </section>
     <section data-views="report">
@@ -311,6 +310,7 @@
         <button class="needs-robot main" id="save" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Save</span></button>
         <button class="needs-robot main" id="merge" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-join"/></svg><span>Join 2 rooms</span></button>
         <button class="needs-robot" id="undo" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span>Undo</span></button>
+        <button class="main" id="old-zones" hidden></button>
         <button id="unhide" hidden><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Show hidden rooms</span></button>
       </div>
       <div class="buttons" data-views="plan"><button class="main" id="plan"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Add schedule</span></button></div>
@@ -698,15 +698,16 @@
       const answer = await get("details");
       if (!answer.ok) return;
       const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoices, voiceError, voiceLoading } = await answer.json();
-      list("maps", maps.map(({ id, at, rooms }) => {
+      list("maps", maps.map(({ id, at, map, rooms, zones }) => {
         const corners = rooms.flat().map(place), xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]), left = Math.min(...xs), top = Math.min(...ys);
         const plan = svg("svg", { class: "plan", "aria-hidden": true, viewBox: corners.length ? `${left} ${top} ${Math.max(...xs) - left} ${Math.max(...ys) - top}` : "0 0 1 1" });
         for (const ring of rooms) svg("polygon", { points: ring.map(place).join(" ") }, plan);
         const buttons = document.createElement("div");
         buttons.className = "row";
-        buttons.append(button(t("Use"), () => confirm(t("Put this map on the robot?\n\nThis has not been tried on a real robot yet. The current map is saved here first. Then check rooms and no-go zones on the map before you start a cleaning.")) && send(t("Use map"), "usemap", { id })), trash(() => confirm(t("Delete this saved map?")) && send(t("Delete map"), "dropmap", { id })));
+        const known = zones === null ? t("no-go zones unknown") : zones === 1 ? t("1 no-go zone") : t("{0} no-go zones", zones), warning = zones === null ? t("The no-go zones of this map are not known here, so the robot will have none. Draw them again before you start a cleaning.") : t("Its no-go zones are not part of it. Put them back afterwards in the map view; until then this page starts no cleaning.");
+        buttons.append(button(t("Load"), async () => { if (confirm(`${t("Load this map onto the robot?")}\n\n${warning} ${t("Also check the schedules that clean single rooms.")}`) && await send(t("Load map"), "usemap", { id })) location.hash = "map"; }), trash(() => confirm(t("Delete this saved map?")) && send(t("Delete map"), "dropmap", { id })));
         const text = document.createElement("div");
-        text.append(plan, document.createElement("br"), when(at));
+        text.append(plan, document.createElement("br"), `${t("Map {0}", map)}, ${when(at)}, ${known}`);
         return [text, buttons];
       }), t("None yet."));
       // Under its name, what is happening with this voice.
@@ -760,6 +761,8 @@
     function showStatus(state) {
       for (const box of document.querySelectorAll("[data-switch]")) if (Date.now() - changedSwitch > 10000 && box.dataset.switch in state.switches) box.checked = state.switches[box.dataset.switch];
       byId("undo").hidden = !state.undo;
+      byId("old-zones").hidden = !state.loading;
+      byId("old-zones").textContent = state.loading?.ready ? t("Put no-go zones back") : t("Loading the map …");
       label("undo", t(state.undo === "rooms" ? "Undo change to rooms" : "Undo change to no-go zones"));
       const [area, seconds, count] = state.totals;
       byId("totals").textContent = [area !== null && `${area} m²`, seconds !== null && `${Math.round(seconds / 3600)} h`, count !== null && t("{0} cleanings", count)].filter(Boolean).join(", ");
@@ -977,8 +980,8 @@
     }
     byId("rotate").addEventListener("click", rotate);
     byId("turn").addEventListener("click", () => { location.hash = "map"; rotate(); });
-    byId("keep").addEventListener("click", () => send(t("Save map"), "savemap"));
-    byId("rebuild").addEventListener("click", () => confirm(t("Delete the robot's map?\n\nIt makes a new one during the next cleaning. Room names, divided rooms and no-go zones are gone then, so the robot may also drive where it must not.\n\nThis page saves the map first, but putting it back has not been tried yet. Also save it in the vendor's app.")) && send(t("Rebuild map"), "rebuild"));
+    byId("old-zones").addEventListener("click", () => send(t("No-go zones"), "oldzones"));
+    byId("rebuild").addEventListener("click", () => confirm(t("Delete the robot's map?\n\nIt makes a new one during the next cleaning. Room names, divided rooms and no-go zones are gone then, so the robot may also drive where it must not.\n\nYou can load the last backup again under Saved maps.")) && send(t("Rebuild map"), "rebuild"));
     byId("load").addEventListener("click", () => send(t("Quiet hours"), "timers"));
     byId("quiet-save").addEventListener("click", () => send(t("Quiet hours"), "quiet", { on: byId("quiet-on").checked, start: byId("quiet-start").value, end: byId("quiet-end").value }));
     byId("save").addEventListener("click", async () => {

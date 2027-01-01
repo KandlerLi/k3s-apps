@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import collections
 import contextlib
 import datetime
 import glob
@@ -61,7 +62,10 @@ PARTS_SECONDS = 600
 # The robot's own timers and its quiet hours, one list.
 TIMERS, SAVE_TIMERS = "21002", "21001"
 # A saved map or voice package, which the robot downloads from us under the cloud's name.
-CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 5, 300
+CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 6, 300
+BACKUP_PATH = "/clean/record/uploadMapFile"
+# How long after its download a map counts as loaded at the earliest: until then the robot may still report the old one.
+LOADING_SECONDS = 30
 # Voice packages that the vendor app once installed: how many are remembered.
 VOICE, VOICES_KEPT = "21027", 20
 # Our own voice: the vendor's German package with some announcements replaced, under its own name, so that the original stays on the robot.
@@ -285,6 +289,25 @@ def form_fields(body, boundary):
     return fields
 
 
+def read_backup(body, boundary):
+    """The robot's own copy of its map, as it uploads it. Binary; of its insides only the rooms are known. ValueError if it is something else."""
+    fields = form_fields(body, boundary)
+    content, md5, clean_id = (fields.get(k, b"") for k in ("backupMap", "backupMapMd5", "cleanId"))
+    if not 0 < len(content) <= 1 << 20 or hashlib.md5(content, usedforsecurity=False).hexdigest() != md5.decode("latin-1").lower() or not re.fullmatch(rb"[\w-]{8,64}", clean_id):
+        raise ValueError("not a map")
+    try:
+        text = zlib.decompressobj(31).decompress(content, 16 << 20).decode("latin-1")
+        rooms, _ = json.JSONDecoder().raw_decode(text, text.index('{"activeIds"'))
+        return {"mapId": rooms["mapId"], "cleanId": clean_id.decode(), "md5": md5.decode().lower(), "file": base64.b64encode(content).decode(), "rooms": outlines(rooms)}
+    except (zlib.error, KeyError, TypeError, AttributeError) as e:
+        raise ValueError(type(e).__name__) from None
+
+
+def outlines(smart):
+    """Rooms as [id, corners], to compare two maps."""
+    return [[room.get("id"), points(room.get("vertexs"))] for room in (smart or {}).get("value") or [] if isinstance(room, dict)]
+
+
 def doubled_area(ring):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))
 
@@ -431,8 +454,10 @@ class Robot:
         self.asked_parts, self.clock = set(), None
         # What the map's rooms or no-go zones were before our last change: infoType, map, list. And the robot's timers, when.
         self.before, self.timers = None, (None, 0)
-        # The last whole map report, the saved ones (the oldest first), and the one on offer to the robot: path, content, when.
-        self.full, self.maps, self.offer = None, [], None
+        # The robot's own map backups (the oldest first), and the file on offer to it: path, content, when.
+        self.maps, self.offer = [], None
+        # A map that it is told to load, until its no-go zones are back: the backup lacks them.
+        self.loading = None
         try:
             with open(self.maps_path()) as f:
                 self.maps = json.load(f)
@@ -454,17 +479,18 @@ class Robot:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
-            for name in ("names", "hidden", "schedules", "history", "messages", "voices", "own", "voice", "checks"):
+            for name in ("names", "hidden", "loading", "schedules", "history", "messages", "voices", "own", "voice", "checks"):
                 setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
             say("state: none yet")
         except (OSError, ValueError, KeyError) as e:
             say(f"state unreadable: {type(e).__name__}")
+        self.recorded_backups()
 
     def save(self):
         try:
-            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "hidden", "schedules", "history", "messages", "voices", "own", "voice", "checks")})
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "hidden", "loading", "schedules", "history", "messages", "voices", "own", "voice", "checks")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
 
@@ -477,16 +503,64 @@ class Robot:
     def maps_path(self):
         return os.path.join(os.path.dirname(self.path), "maps.json")
 
-    def save_map(self, spare=None):
-        """Keeps the current map. The oldest gives way, except the one to spare. ValueError if it isn't safe on the volume."""
-        if not self.full:
-            raise ValueError("no map yet")
-        maps = self.maps
-        if not maps or any(maps[-1]["data"].get(k) != self.full.get(k) for k in ("mapId", "map", "smartArea", "area")):
-            maps = [*maps, {"id": secrets.token_hex(8), "at": int(time.time()), "data": self.full}]
-        while len(maps) > MAPS_KEPT:
-            maps.remove(next(m for m in maps if m["id"] != spare))
-        self.write_maps(maps)
+    def recorded_backups(self):
+        """Backups among the recorded uploads, from before this kept them."""
+        for head in sorted(glob.glob(f"{UPLOADS}/*.json")):
+            with contextlib.suppress(OSError, ValueError, KeyError), open(head) as f, open(head[:-5] + ".sent", "rb") as sent:
+                upload = json.load(f)
+                if upload["path"].startswith(BACKUP_PATH):
+                    self.keep_backup({k.lower(): v for k, v in upload["request"]}["content-type"], sent.read())
+
+    def keep_backup(self, kind, body):
+        """Keeps the map that the robot uploads, so that it can be loaded again."""
+        try:
+            boundary = re.search(r'boundary="?([^";]+)', kind)
+            new = read_backup(body, boundary[1].encode() if boundary else b"")
+            if any(m["md5"] == new["md5"] for m in self.maps):
+                return
+            maps = [*self.maps, {"id": secrets.token_hex(8), "at": int(time.time()), "zones": None, **new}]
+            if len(maps) > MAPS_KEPT:
+                # From the map with the most backups, so that another floor's only one stays.
+                counts = collections.Counter(m["mapId"] for m in maps)
+                maps.remove(next(m for m in maps if counts[m["mapId"]] == max(counts.values())))
+            self.write_maps(maps)
+            self.note_zones()
+            say(f"map backup: kept, {len(new['rooms'])} rooms")
+        except ValueError as e:
+            say(f"map backup: not kept, {e}")
+
+    def note_zones(self):
+        """The backups lack the no-go zones, so the robot's reports of the same map add them."""
+        if self.loading or not self.map:
+            return
+        rooms, zones = outlines(self.map["smartArea"]), self.own_zones()
+        # Known zones never give way to none: the robot may just have lost them.
+        stale = [m for m in self.maps if m["mapId"] == self.map.get("mapId") and m["rooms"] == rooms and m["zones"] != zones and (zones or m["zones"] is None)]
+        if stale:
+            with contextlib.suppress(ValueError):
+                self.write_maps([{**m, "zones": zones} if m in stale else m for m in self.maps])
+
+    def follow_loading(self):
+        """Whether the robot has the map that it was told to load, which its rooms tell, and then its no-go zones again."""
+        if not self.loading:
+            return
+        now, since = time.time(), self.loading["fetched"] or self.loading["at"]
+        if self.loading["fetched"] and now - since > LOADING_SECONDS and outlines(self.map["smartArea"]) == self.loading["rooms"]:
+            if not self.loading["ready"]:
+                say("map: loaded")
+                self.loading["ready"] = True
+                self.save()
+            if len(self.own_zones()) >= len(self.loading["zones"]):
+                say("map: no-go zones complete")
+                self.loading = None
+                self.save()
+        elif now - since > FILE_SECONDS and not self.loading["ready"]:
+            self.stop_loading("the robot kept another one")
+
+    def stop_loading(self, why):
+        say(f"map: not loaded, {why}")
+        self.loading = None
+        self.save()
 
     def write_maps(self, maps):
         try:
@@ -503,28 +577,28 @@ class Robot:
         return found
 
     def new_map(self, name, choice):
-        """Puts a saved map back, or lets the robot forget its map. Saves the current one first."""
+        """Lets the robot load one of its backups or forget its map, but never lose one that has no backup."""
         if self.mode not in DOCKED:
             raise ValueError("only while the robot is on its dock")
+        if self.loading:
+            raise ValueError("the robot is still loading a map")
+        chosen = self.saved_map(choice) if name == "usemap" else None
+        if not self.map or time.time() - self.map_seen > MAP_FRESH:
+            raise ValueError("no fresh map, try again in a minute")
+        if all(m["mapId"] != self.map.get("mapId") for m in self.maps):
+            raise ValueError("the robot has not backed up its current map yet")
         if name == "rebuild":
-            self.save_map()
             return SETTING, {"cmd": "cancleMap", "value": 0}
-        chosen = self.saved_map(choice)
-        data = chosen["data"]
-        clean_id = data.get("cleanId") or data.get("cleanId2")
-        if not isinstance(clean_id, str):
-            raise ValueError("the map has no cleaning ID")
-        if self.full:
-            self.save_map(chosen["id"])
-        content = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
-        return CHANGE_MAP, {
-            "cmd": "changeMap",
-            "cleanId": clean_id,
-            "downUrl": self.offer_file(content),
-            "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
-        }
+        url = self.offer_file(base64.b64decode(chosen["file"]), PLAIN_ORIGIN)
+        return CHANGE_MAP, {"cmd": "changeMap", "cleanId": chosen["cleanId"], "downUrl": url, "md5": chosen["md5"]}
 
-    def offer_file(self, content, origin="https://q.smart.360.cn"):
+    def old_zones(self):
+        """Puts the no-go zones of a loaded map back."""
+        if not self.loading or not self.loading["ready"] or time.time() - self.map_seen > MAP_FRESH:
+            raise ValueError("the robot is still loading a map" if self.loading else "nothing to undo")
+        return self.all_forbidden(self.loading["zones"])
+
+    def offer_file(self, content, origin):
         self.offer = FILE_PATH + secrets.token_urlsafe(24), content, time.time()
         return origin + self.offer[0]
 
@@ -821,6 +895,9 @@ class Robot:
         path = path.partition("?")[0]
         if self.offer and secrets.compare_digest(path.encode(), self.offer[0].encode()) and time.time() - self.offer[2] < FILE_SECONDS:
             say("file: downloaded by the robot")
+            if self.loading and self.loading["path"] == path and not self.loading["fetched"]:
+                self.loading["fetched"] = time.time()
+                self.save()
             return self.offer[1]
         return None
 
@@ -932,8 +1009,8 @@ class Robot:
         if (method, path) == ("GET", "/details"):
             return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        own = ("hide", "unhide", "schedule", "unschedule", "savemap", "dropmap", "dropvoice")
-        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild", "voice", "askvoice", "ownvoice", "remote", "drive"):
+        own = ("hide", "unhide", "schedule", "unschedule", "dropmap", "dropvoice")
+        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild", "oldzones", "voice", "askvoice", "ownvoice", "remote", "drive"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
@@ -980,6 +1057,7 @@ class Robot:
             "trail": len(self.trail),
             "details": self.details_version,
             "undo": {ROOMS: "rooms", ZONES: "no-go zones"}[self.before[0]] if self.before and self.before[1] == (self.map or {}).get("mapId") else None,
+            "loading": self.loading and {"ready": self.loading["ready"], "zones": len(self.loading["zones"])},
             "switches": {name: bool(self.status[key]) for name, (key, _) in SWITCHES.items() if type(self.status.get(key)) is int},
             "remote": {
                 "open": self.driving and self.driving["what"],
@@ -1002,7 +1080,7 @@ class Robot:
             "voiceLoading": self.voice_loading,
             "ownVoices": self.own_state(),
             "maps": [
-                {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
+                {"id": m["id"], "at": m["at"], "map": m["mapId"], "rooms": [corners for _, corners in m["rooms"]], "zones": None if m["zones"] is None else len(m["zones"])}
                 for m in self.maps[::-1]
             ],
             "schedules": [{k: v for k, v in entry.items() if k != "last"} for entry in self.schedules],
@@ -1010,8 +1088,6 @@ class Robot:
 
     def remember(self, name, choice):
         """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
-        if name == "savemap":
-            return self.save_map()
         if name == "dropvoice" and "id" in choice:
             return self.drop_own_voice(choice)
         if name == "dropvoice":
@@ -1087,6 +1163,10 @@ class Robot:
             "dock": next(iter(points([plan.get("chargeHandlePos")])), None),
         }
 
+    def own_zones(self):
+        """No-go zones as they go back to the robot: as it reported them, walls without the zeros it fills them up with."""
+        return [{k: v[:2] if k == "vertexs" and a["active"] == "line" else v for k, v in a.items() if k != "mapId"} for a in self.forbidden()]
+
     def forbidden(self):
         areas = (self.map or {}).get("area")
         return [a for a in areas if isinstance(a, dict) and a.get("active") in ("forbid", "line")] if isinstance(areas, list) else []
@@ -1123,6 +1203,8 @@ class Robot:
             return self.undo()
         if name in ("usemap", "rebuild"):
             return self.new_map(name, choice)
+        if name == "oldzones":
+            return BATCH, self.old_zones()
         if name == "timers":
             return TIMERS, {}
         if name == "voice":
@@ -1131,6 +1213,8 @@ class Robot:
             return VOICE, {"cmd": "getVoicePackageInfo"}
         if name == "quiet":
             return SAVE_TIMERS, self.new_quiet_hours(choice)
+        if self.loading:
+            raise ValueError("first put the no-go zones back, in the map view" if self.loading["ready"] else "the robot is still loading a map")
         passes = choice.get("passes", 1)
         if type(passes) is not int or passes not in (1, 2):
             raise ValueError("one or two passes")
@@ -1203,8 +1287,7 @@ class Robot:
         zones, walls = self.rectangles(choice.get("zones", [])), self.rectangles(choice.get("walls", []), flat=True)
         if not self.map or type(self.map.get("mapId")) is not int or time.time() - self.map_seen > MAP_FRESH:
             raise ValueError("no fresh map, try again in a minute")
-        # The others go back as the robot reported them, walls without the zeros it fills them up with.
-        old = [{k: v[:2] if k == "vertexs" and a["active"] == "line" else v for k, v in a.items() if k != "mapId"} for a in self.forbidden()]
+        old = self.own_zones()
         kept = list(old)
         if "remove" in choice:
             if type(choice["remove"]) is not int or choice["remove"] not in [a.get("id") for a in kept]:
@@ -1452,13 +1535,13 @@ class Robot:
             walls = dict(zip(("width", "height", "left", "top", "cell", "grid"), (*size, *numbers, unspaced(data["map"]))))
             if walls != self.walls:
                 self.walls, self.walls_version = walls, self.walls_version + 1
-            if isinstance(data.get("smartArea"), dict):
-                self.full = data
         if isinstance(data.get("smartArea"), dict):
             self.map_seen = time.time()
             kept = {k: data.get(k) for k in ("mapId", "cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
             if kept != self.map:
                 self.map, self.map_version = kept, self.map_version + 1
+            self.follow_loading()
+            self.note_zones()
 
     def report(self, path, text):
         """The robot's own messages to the cloud: a form whose field data is JSON."""
@@ -1477,6 +1560,8 @@ class Robot:
                 say(f"reply to the batch: {json.dumps(shape(data))[:600]}")
             say(f"reply to own command: {info} {'done' if code is None else f'refused, code {shape(code)}'}")
             self.asked, self.refused = None, code if isinstance(code, int) else None
+            if info == CHANGE_MAP and code is not None:
+                self.stop_loading("refused")
         elif (path, info) not in self.seen and len(self.seen) < 30:
             self.seen.add((path, info))
             if data is None:
@@ -1525,6 +1610,8 @@ class Robot:
     def keep_upload(self, flow):
         request, answer = flow.request, flow.response
         sent, got = request.raw_content or b"", answer.raw_content or b""
+        if request.path.startswith(BACKUP_PATH):
+            self.keep_backup(request.headers.get("content-type", ""), sent)
         kept = "not kept"
         try:
             os.makedirs(UPLOADS, mode=0o700, exist_ok=True)
@@ -1668,12 +1755,16 @@ class Robot:
         # Shows soon whether it worked.
         if name == "reset":
             self.parts_asked = 0
-        if name in ("forbid", "room", "split", "merge", "undo", "usemap", "rebuild"):
+        if name in ("forbid", "room", "split", "merge", "undo", "usemap", "rebuild", "oldzones"):
             self.refreshed = 0
         if name in ("usemap", "rebuild"):
             # It reports the new one; until then the old one must not be used.
-            self.map, self.walls, self.full, self.before = None, None, None, None
+            self.map, self.walls, self.before = None, None, None
             self.map_version, self.walls_version = self.map_version + 1, self.walls_version + 1
+        if name == "usemap":
+            chosen = next(m for m in self.maps if m["md5"] == data["md5"])
+            self.loading = {"path": self.offer[0], "at": time.time(), "fetched": None, "ready": False, "rooms": chosen["rooms"], "zones": chosen["zones"] or []}
+            self.save()
         self.transmit(info, data)
         return True
 
@@ -2016,36 +2107,105 @@ def demo():
         assert hide("unhide", {})[0] == 200 and shown(robot) == [4, 5, 6] and robot.hidden == ["9:6"]
         robot.hidden, robot.schedules = [], kept_schedules
 
-        # Saved maps: five at most, offered to the robot for a while; a new map only on the dock and with the old one saved.
-        before = robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version
-        smart = robot.map["smartArea"]
-        press = lambda name, **choice: robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0]  # noqa: E731
-        robot.full, robot.mode = None, "charge"
-        assert press("savemap") == 400 and press("rebuild") == 400
-        for n in range(7):
-            robot.learn_map({"mapId": n, "cleanId": "SECRET-7", "width": 2, "height": 1, "x_min": 0, "y_min": 0, "resolution": 0.05, "map": "AAAA", "smartArea": smart})
-            assert press("savemap") == press("savemap") == 200
-        assert [m["data"]["mapId"] for m in robot.maps] == [2, 3, 4, 5, 6] and Robot(robot.path).maps == robot.maps
-        assert os.stat(robot.maps_path()).st_mode & 0o777 == 0o600 and len(robot.details()["maps"][0]["rooms"]) == len(smart["value"])
-        oldest = robot.maps[0]["id"]
-        robot.learn_map({**robot.full, "mapId": 7})
-        info, change = robot.command_for("usemap", {"id": oldest})
-        url = change["downUrl"].removeprefix("https://q.smart.360.cn")
-        assert info == "21025" and [m["data"]["mapId"] for m in robot.maps] == [2, 4, 5, 6, 7]
-        assert hashlib.md5(robot.offered(url)).hexdigest() == change["md5"] and json.loads(robot.offered(url))["mapId"] == 2
-        assert robot.offered("/robot-file/x") is None
-        robot.offer = (*robot.offer[:2], time.time() - FILE_SECONDS)
-        assert robot.offered(url) is None
-        assert press("dropmap", id=oldest) == 200 and press("dropmap", id=oldest) == press("usemap", id=oldest) == 400
+        # The robot's own map backups: kept, loaded only from the dock, and nothing cleans until the no-go zones are back.
+        names = ("map", "map_seen", "walls", "before", "maps", "mode", "refreshed", "walls_version", "loading", "offer", "asked", "refused")
+        before = {name: getattr(robot, name) for name in names}
+        tell = lambda name, **choice: robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))  # noqa: E731
+        press = lambda name, **choice: tell(name, **choice)[0]  # noqa: E731
+
+        def backup(number, smart, extra=b"", md5=None):
+            content = gzip.compress(b"\4\0\0\0\xff{" + json.dumps({"activeIds": [1], "mapId": number, "value": smart["value"]}).encode() + b"\0\xff" + extra, mtime=0)
+            fields = {b"sn": b"SECRET", b"backupMap": content, b"cleanId": b"SECRET-7-backup", b"backupMapMd5": md5 or hashlib.md5(content).hexdigest().encode()}
+            return content, b"".join(b'--B\r\nContent-Disposition: form-data; name="' + k + b'"\r\n\r\n' + v + b"\r\n" for k, v in fields.items()) + b"--B--\r\n"
+
+        def uploaded(body):
+            robot.response(SimpleNamespace(
+                client_conn=SimpleNamespace(sockname=("", UPLOAD_PORTS[0])),
+                request=SimpleNamespace(host="h", method="POST", path=BACKUP_PATH, headers={"content-type": "multipart/form-data; boundary=B"}, raw_content=body),
+                response=SimpleNamespace(status_code=200, headers={}, raw_content=b"{}"),
+            ))
+
+        smart, area, number = robot.map["smartArea"], robot.map["area"], robot.map["mapId"]
+        report = lambda **other: robot.learn_map({"mapId": number, "cleanId": "SECRET-7", "smartArea": smart, "area": area, **other})  # noqa: E731
+        robot.maps, robot.mode, robot.loading = [], "charge", None
+        report()
+        zones = robot.own_zones()
+        assert zones and tell("rebuild")[0] == 400
+        for body in (b"", b"x" * 99, backup(number, smart, md5=b"0" * 32)[1], backup(number, smart)[1][:-60]):
+            uploaded(body)
+        assert robot.maps == []
+        content, body = backup(number, smart)
+        uploaded(body)
+        uploaded(body)
+        assert len(robot.maps) == 1 and robot.maps[0]["zones"] == zones and Robot(robot.path).maps == robot.maps
+        assert os.stat(robot.maps_path()).st_mode & 0o777 == 0o600 and robot.details()["maps"][0]["zones"] == len(zones)
+        # Another floor's backup stays, however many of this one follow. No zones never replace known ones.
+        uploaded(backup(99, {"value": smart["value"][:1]})[1])
+        for n in range(9):
+            uploaded(backup(number, smart, bytes([n]))[1])
+        assert len(robot.maps) == MAPS_KEPT and [m["mapId"] for m in robot.maps].count(99) == 1 and robot.maps[0]["zones"] is None
+        report(area=[])
+        assert robot.maps[-1]["zones"] == zones
+        # A backup that was recorded before, without this file.
+        os.remove(robot.maps_path())
+        assert len(Robot(robot.path).maps) == MAPS_KEPT
+        robot.write_maps(robot.maps)
+
+        last = robot.maps[-1]
         robot.mode = "pause"
-        assert press("rebuild") == press("usemap", id=robot.maps[0]["id"]) == 400
+        assert tell("usemap", id=last["id"])[0] == tell("rebuild")[0] == 400
         robot.mode = "charge"
+        injected.clear()
+        assert tell("usemap", id="x")[0] == 400 and tell("usemap", id=last["id"]) == (200, "text/plain", "sent") and robot.map is None
+        assert state()["loading"] == {"ready": False, "zones": len(zones)} and Robot(robot.path).loading == robot.loading
+        info, change = robot.asked, {"cleanId": "SECRET-7-backup", "md5": last["md5"]}
+        url = robot.offer[0]
+        assert info == "21025" and last["cleanId"] == change["cleanId"]
+        # The old map, which may look the same, doesn't count before the download and a moment.
+        report(area=[])
+        for name, choice in (("start", {}), ("rooms", {"ids": [4]}), ("zone", {"zones": [[0, 0, 500, 500]]}), ("oldzones", {}), ("rebuild", {}), ("usemap", {"id": last["id"]})):
+            assert tell(name, **choice)[2] == "the robot is still loading a map", name
+        assert hashlib.md5(robot.offered(url)).hexdigest() == change["md5"] and robot.offered("/robot-file/x") is None
+        report(area=[])
+        assert not robot.loading["ready"]
+        robot.loading["fetched"] -= LOADING_SECONDS + 1
+        report(mapId=77, smartArea={"value": []}, area=[])
+        assert not robot.loading["ready"]
+        report(mapId=77, area=[])
+        assert robot.loading["ready"] and "no-go zones back" in tell("start")[2]
+        robot.asked = None
+        info, back = robot.command_for("oldzones", {})
+        assert info == "30000" and back["cmds"][0]["data"] == {"mapId": 77, "value": zones}
+        robot.outgoing = None
+        # Only the robot's own report of them counts, not that they were sent.
+        assert tell("oldzones")[0] == 200 and tell("start")[0] == 400
+        report(mapId=77)
+        assert robot.loading is None and tell("oldzones")[0] == 400
+        assert robot.command_for("start", {})[0] == "21005"
+        # A refusal, or a robot that keeps its map, ends the waiting. So does a backup without zones, once it is loaded.
+        for end in ("refused", "kept", "none"):
+            robot.outgoing, robot.loading = None, None
+            report()
+            robot.maps = [{**m, "zones": [] if end == "none" else m["zones"]} for m in robot.maps]
+            assert tell("usemap", id=last["id"])[0] == 200, end
+            if end == "refused":
+                robot.report("/clean/cmd/response", "data=" + json.dumps({"infoType": 21025, "data": {"code": -3}}))
+            else:
+                robot.loading.update({"at": 0} if end == "kept" else {"fetched": time.time() - LOADING_SECONDS - 1})
+                report(area=[])
+            assert robot.loading is None, end
+        robot.offer = (*robot.offer[:2], time.time() - FILE_SECONDS)
+        assert robot.offered(robot.offer[0]) is None
+        assert tell("dropmap", id=last["id"])[0] == 200 and tell("dropmap", id=last["id"])[0] == 400
+        report()
         assert robot.command_for("rebuild", {}) == ("21024", {"cmd": "cancleMap", "value": 0})
         path, robot.path = robot.path, "/nowhere/state.json"
-        robot.learn_map({**robot.full, "mapId": 8})
-        assert press("rebuild") == 400
-        robot.path = path
-        robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version = before
+        kept = robot.maps
+        uploaded(backup(number, smart, b"new")[1])
+        assert robot.maps == kept
+        robot.path, robot.outgoing = path, None
+        for name, value in before.items():
+            setattr(robot, name, value)
 
         # Voice packages: what the vendor app installs can be installed again, and an update replaces the older one.
         entry = {"cmd": "downloadAndApply", "id": "7", "downUrl": "http://example.com/v", "md5sum": "a" * 32, "size": 5, "lang": "de"}
@@ -2149,7 +2309,7 @@ def demo():
         batch = {"infoType": 30000, "data": {"cmds": [None, {"infoType": 20001, "data": status}]}}
         robot.report("/clean/cmd/response", "data=" + json.dumps(batch))
         assert {**state(), "age": 0, "map": 0, "details": 0} == {
-            "undo": None, "details": 0, "switches": {}, "totals": [None, None, None],
+            "loading": None, "undo": None, "details": 0, "switches": {}, "totals": [None, None, None],
             "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
             "power": "auto", "volume": 3, "error": None, "pose": [7, 8, None], "speed": [0, 0], "map": 0, "walls": 2, "run": robot.run, "trail": len(robot.trail),
         }
