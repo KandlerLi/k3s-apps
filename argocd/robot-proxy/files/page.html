@@ -55,6 +55,7 @@
     #map.drawing { touch-action: none; cursor: crosshair; }
     .drawing .room { pointer-events: none; }
     #walls { pointer-events: none; }
+    .gone { fill: var(--card); pointer-events: none; }
     #trail { fill: none; stroke: var(--fg); stroke-opacity: .45; stroke-width: 50; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
     #dock { fill: #2a9d6f; pointer-events: none; }
     #robot { fill: var(--accent); stroke: var(--bg); stroke-width: 50; stroke-linejoin: round; pointer-events: none; }
@@ -143,7 +144,7 @@
       main > section:is([data-views=clean], [data-views=remote], #new-plan) { grid-area: 2 / 3; }
       #result { grid-area: 3 / 3; margin-bottom: .75rem; }
       .buttons { grid-area: 4 / 3; align-self: start; display: grid; grid-template-columns: 1fr 1fr; }
-      .buttons .main:first-child:not([hidden]) { grid-column: 1 / -1; }
+      #unhide, .buttons .main:first-child:not([hidden]) { grid-column: 1 / -1; }
       #frame.chase { perspective: 900px; }
       #tiles { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
     }
@@ -160,6 +161,7 @@
     <symbol id="i-dock" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M6 9v11h12V9M13 11l-3 4h4l-3 4"/></symbol>
     <symbol id="i-rooms" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM11 4v16M11 11h9"/></symbol>
     <symbol id="i-zone" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6zM4 20L20 4"/></symbol>
     <symbol id="i-split" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 17M8 16.5L20 7"/></symbol>
     <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol>
     <symbol id="i-wall" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6"/></symbol>
@@ -208,7 +210,7 @@
         <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><g id="drawn"></g><g id="robot" visibility="hidden"><path d="M0 0L700 -380A800 800 0 0 1 700 380Z"/><circle r="170"/><polygon points="120,-75 290,0 120,75"/></g>
       </svg></div>
       <div class="row"><p id="selection"></p><button class="small" id="clear" aria-label="Clear the selection" hidden><svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg></button><button class="small" id="rotate" aria-label="Rotate the map"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button><button class="small" id="follow" aria-label="View from behind the robot"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg></button><button class="small" id="zoom" aria-label="Show the whole map" hidden><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button></div>
-      <div class="row wrap" id="room" hidden><button class="small needs-robot" id="rename"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Rename</span></button><select class="needs-robot" id="room-power" aria-label="Suction in this room"><option value="">Suction as set</option><option value="quiet">Always quiet</option><option value="auto">Always standard</option><option value="strong">Always strong</option><option value="max">Always max</option></select></div>
+      <div class="row wrap" id="room" hidden><button class="small needs-robot" id="rename"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Rename</span></button><button class="small" id="hide"><svg class="icon" aria-hidden="true"><use href="#i-hide"/></svg><span>Hide</span></button><select class="needs-robot" id="room-power" aria-label="Suction in this room"><option value="">Suction as set</option><option value="quiet">Always quiet</option><option value="auto">Always standard</option><option value="strong">Always strong</option><option value="max">Always max</option></select></div>
     </section>
     <section data-views="clean">
       <div class="row" id="passes-row"><h2>Passes</h2><div class="choice" id="passes" role="group" aria-label="Passes">
@@ -309,6 +311,7 @@
         <button class="needs-robot main" id="save" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Save</span></button>
         <button class="needs-robot main" id="merge" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-join"/></svg><span>Join 2 rooms</span></button>
         <button class="needs-robot" id="undo" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span>Undo</span></button>
+        <button id="unhide" hidden><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Show hidden rooms</span></button>
       </div>
       <div class="buttons" data-views="plan"><button class="main" id="plan"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Add schedule</span></button></div>
       <nav aria-label="Views"><button data-view="clean"><svg class="icon" aria-hidden="true"><use href="#i-clean"/></svg><span>Clean</span></button><button data-view="map"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>Map</span></button><button data-view="plan"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Schedule</span></button><button data-view="more"><svg class="icon" aria-hidden="true"><use href="#i-tools"/></svg><span>Toolbox</span></button></nav>
@@ -586,6 +589,10 @@
           toggle(room.id);
         });
       }
+      // Over the walls that the robot saw in there.
+      for (const ring of plan.hidden) svg("polygon", { class: "gone", points: ring.map(place).join(" ") }, marks);
+      byId("unhide").hidden = !plan.hidden.length;
+      label("unhide", plan.hidden.length === 1 ? t("Show 1 hidden room") : t("Show {0} hidden rooms", plan.hidden.length));
       blocked = plan.blocked.map((area) => ({ ...area, points: area.points.map(place) }));
       for (const area of blocked) svg("polygon", { class: "blocked", points: area.points.join(" ") }, marks);
       if (plan.dock) {
@@ -928,6 +935,8 @@
       const room = rooms.find(({ id }) => id === selected[0]), name = prompt(t("Name of this room:"), roomName(room) === room.name ? room.name : "");
       if (name !== null) await send(t("Name"), "room", { ids: [room.id], name: name.slice(0, 30) });
     });
+    byId("hide").addEventListener("click", () => confirm(t("Hide this room?\n\nIt disappears from this page on all devices. The robot still knows it: cleaning the whole home stays as it is. You can show it again here.")) && send(t("Hide"), "hide", { ids: selected }));
+    byId("unhide").addEventListener("click", () => send(t("Show"), "unhide"));
     const robotSide = ([x1, y1, x2, y2]) => [...unplace([x1, y1]), ...unplace([x2, y2])];
     byId("merge").addEventListener("click", async () => { if (await send(t("Join rooms"), "merge", { ids: selected })) selected = []; showSelection(); });
     byId("undo").addEventListener("click", () => send(t("Undo"), "undo"));

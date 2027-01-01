@@ -242,9 +242,11 @@ in `k3s-bootstrap`'s `argocd.tf`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
   session. The ConfigMap is applied server-side, because it is
   larger than the 262 KB that a client-side apply can take.
+  Hiding a room (a balcony behind glass, a reflection in a mirror) only takes it off the
+  page, for everyone; the robot's map and the cleaning of the whole home stay as they are.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
-  Schedules, past cleanings and messages are on the small volume, which is not backed up.
+  Schedules, hidden rooms, past cleanings and messages are on the small volume, which is not backed up.
   The current map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
