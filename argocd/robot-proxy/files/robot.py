@@ -1114,13 +1114,13 @@ class Robot:
                 raise ValueError("too many schedules")
             # Checks rooms and passes.
             self.command_for("start" if ids is None else "rooms", choice)
+            new = {"time": at, "days": sorted(set(days)), "ids": ids, "passes": choice.get("passes", 1)}
+            if any(new.items() <= entry.items() for entry in self.schedules):
+                raise ValueError("this schedule exists already")
             now = datetime.datetime.now(HOME)
             self.schedules.append({
                 "id": max((entry["id"] for entry in self.schedules), default=0) + 1,
-                "time": at,
-                "days": sorted(set(days)),
-                "ids": ids,
-                "passes": choice.get("passes", 1),
+                **new,
                 # Not today if the time has just passed.
                 "last": now.date().isoformat() if at <= f"{now:%H:%M}" else None,
             })
@@ -2251,6 +2251,7 @@ def demo():
         for choice in ({"time": "25:00", "days": [0]}, {"time": "09:00", "days": []}, {"time": "09:00", "days": [7]}, {"time": "09:00", "days": [0], "ids": [99]}):
             assert own("schedule", **choice) == 400, choice
         assert own("schedule", time="09:00", days=[0, 2], ids=[6, 4], passes=2) == 200
+        assert own("schedule", time="09:00", days=[2, 0], ids=[6, 4], passes=2) == 400
         entry = robot.schedules[0]
         entry["last"] = None
         monday = datetime.datetime(2027, 1, 4, 9, 0)
