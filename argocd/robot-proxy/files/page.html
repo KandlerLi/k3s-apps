@@ -696,7 +696,7 @@
       button.textContent = t(driving || open === "drive" ? "Stop driving" : open ? "Test is running …" : { connection: "1. Test the connection", brake: "2. Test the stopping", drive: "Start driving" }[next]);
       if (open && open !== "drive") button.disabled = true;
       byId("remote-text").textContent = t({
-        connection: "Opens remote control for two seconds and leaves it again. The robot does not move and may stand on its dock.",
+        connection: "Opens remote control for a few seconds and leaves it again. The robot does not move and may stand on its dock.",
         brake: "The robot drives about 10 cm and then gets no command for a moment. It must stop by itself, or driving stays locked. Start a cleaning, pause it on free floor away from stairs, and stay next to it.",
         drive: "Only drive where you see the robot, and away from stairs: whether it notices them and no-go zones here is unknown.",
       }[next]);
