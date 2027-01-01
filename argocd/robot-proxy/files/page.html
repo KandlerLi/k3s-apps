@@ -47,8 +47,8 @@
     .room polygon { fill: var(--tint); fill-opacity: .4; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
     .room:hover polygon, .room:focus-visible polygon { stroke: var(--accent); stroke-width: 3; }
     .room[aria-checked=true] polygon { fill: var(--accent); fill-opacity: .9; }
-    .room text { fill: var(--fg); stroke: var(--card); stroke-width: 110; stroke-opacity: .7; paint-order: stroke; stroke-linejoin: round; font-size: 340px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-    .room[aria-checked=true] text { fill: var(--bg); stroke: none; font-weight: 700; }
+    #labels text { fill: var(--fg); stroke: var(--card); stroke-width: 110; stroke-opacity: .7; paint-order: stroke; stroke-linejoin: round; font-size: 340px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+    #labels .chosen { fill: var(--bg); stroke: none; font-weight: 700; }
     .blocked { fill: #d33; fill-opacity: .4; stroke: #d33; stroke-width: 40; pointer-events: none; }
     #drawn > * { fill: var(--accent); fill-opacity: .35; stroke: var(--accent); stroke-width: 50; pointer-events: none; }
     /* Or dragging would scroll the page on a phone. */
@@ -63,7 +63,7 @@
     /* Like a car's navigation: seen from behind at a slant, and turned so that the robot faces up. */
     #frame.chase { overflow: hidden; touch-action: pan-y; cursor: default; perspective: 420px; border-radius: .75rem; background: linear-gradient(var(--bg), var(--card) 40%); }
     .chase #map { position: absolute; max-width: none; margin: 0; overflow: visible; transform-origin: 0 0; will-change: transform; }
-    .chase .room text { transform-box: fill-box; transform-origin: center; transform: rotate(var(--upright)); }
+    .chase #labels text { transform-box: fill-box; transform-origin: center; transform: rotate(var(--upright)); }
     .choice { display: flex; overflow: hidden; border: 1px solid var(--border); border-radius: .75rem; }
     .choice button { min-height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 0; font-weight: 400; }
     #passes button { min-width: 3rem; }
@@ -124,6 +124,8 @@
     [hidden] { display: none !important; }
     .buttons { display: flex; gap: .5rem; }
     .buttons button { flex: 1; }
+    /* On its way back: pausing is likelier than starting over. */
+    .buttons:has(> #start:not(.main, [hidden])) { flex-direction: column-reverse; }
     button { min-height: 3.25rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
     .main { background: var(--accent); border-color: var(--accent); color: var(--bg); }
     .main:hover, .main:focus-visible { color: var(--bg); filter: brightness(1.1); }
@@ -144,7 +146,8 @@
       main > section:is([data-views=clean], [data-views=remote], #new-plan) { grid-area: 2 / 3; }
       #result { grid-area: 3 / 3; margin-bottom: .75rem; }
       .buttons { grid-area: 4 / 3; align-self: start; display: grid; grid-template-columns: 1fr 1fr; }
-      #old-zones, #unhide, .buttons .main:first-child:not([hidden]) { grid-column: 1 / -1; }
+      #start:not(.main) { order: 1; }
+      #old-zones, #unhide, .buttons .main:first-child:not([hidden]), .buttons:has(> #start:not(.main, [hidden])) > button { grid-column: 1 / -1; }
       #frame.chase { perspective: 900px; }
       #tiles { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
     }
@@ -207,7 +210,7 @@
         <button data-tab="rooms" data-views="clean"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Rooms</span></button><button data-tab="zone" data-views="clean"><svg class="icon" aria-hidden="true"><use href="#i-zone"/></svg><span>Zone or spot</span></button><button data-tab="edit" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Rooms</span></button><button data-tab="split" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg><span>Divide</span></button><button data-tab="forbid" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-ban"/></svg><span>No-go</span></button><button data-tab="wall" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-wall"/></svg><span>Wall</span></button>
       </div>
       <div id="frame"><svg id="map" role="group" aria-label="Map">
-        <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><g id="drawn"></g><g id="robot" visibility="hidden"><path d="M0 0L700 -380A800 800 0 0 1 700 380Z"/><circle r="170"/><polygon points="120,-75 290,0 120,75"/></g>
+        <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><g id="drawn"></g><g id="labels" aria-hidden="true"></g><g id="robot" visibility="hidden"><path d="M0 0L700 -380A800 800 0 0 1 700 380Z"/><circle r="170"/><polygon points="120,-75 290,0 120,75"/></g>
       </svg></div>
       <div class="row"><p id="selection"></p><button class="small" id="clear" aria-label="Clear the selection" hidden><svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg></button><button class="small" id="rotate" aria-label="Rotate the map"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button><button class="small" id="follow" aria-label="View from behind the robot"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg></button><button class="small" id="zoom" aria-label="Show the whole map" hidden><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button></div>
       <div class="row wrap" id="room" hidden><button class="small needs-robot" id="rename"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Rename</span></button><button class="small" id="hide"><svg class="icon" aria-hidden="true"><use href="#i-hide"/></svg><span>Hide</span></button><select class="needs-robot" id="room-power" aria-label="Suction in this room"><option value="">Suction as set</option><option value="quiet">Always quiet</option><option value="auto">Always standard</option><option value="strong">Always strong</option><option value="max">Always max</option></select></div>
@@ -401,7 +404,9 @@
       for (const element of document.querySelectorAll(".room")) {
         const room = rooms.find(({ id }) => id === Number(element.dataset.id)), order = selected.indexOf(room.id) + 1;
         element.setAttribute("aria-checked", order > 0);
-        element.querySelector("text").textContent = (tab === "rooms" && order) || roomName(room);
+        const name = document.querySelector(`#labels [data-id="${room.id}"]`);
+        name.textContent = (tab === "rooms" && order) || roomName(room);
+        name.classList.toggle("chosen", order > 0);
       }
       const names = selected.map((id, i) => `${tab === "rooms" ? `${i + 1}. ` : ""}${roomName(rooms.find((room) => room.id === id))}`);
       const shown = current ? [...marked, current] : marked, flat = ["wall", "split"].includes(tab);
@@ -441,6 +446,7 @@
       const docked = ["charge", "fullcharge"].includes(mode), cleaning = ["sweep", "reAppointClean"].includes(mode), paused = mode === "pause", known = mode in names;
       document.body.classList.toggle("busy", cleaning || paused);
       byId("start").hidden = cleaning || paused;
+      byId("start").classList.toggle("main", mode !== "backcharge");
       document.querySelector("[data-command=pause]").hidden = known && !cleaning && mode !== "backcharge";
       document.querySelector("[data-command=continue]").hidden = known && !paused;
       document.querySelector("[data-command=dock]").hidden = docked || mode === "backcharge";
@@ -565,7 +571,7 @@
     async function draw(version) {
       const answer = await get("map");
       if (!answer.ok) return;
-      const plan = await answer.json(), map = byId("map"), shapes = byId("shapes"), marks = byId("marks");
+      const plan = await answer.json(), map = byId("map"), shapes = byId("shapes"), marks = byId("marks"), labels = byId("labels");
       rooms = plan.rooms.filter((room) => room.points.length > 2);
       const there = (id) => rooms.some((room) => room.id === id);
       selected = selected.filter(there);
@@ -573,6 +579,7 @@
       for (const [, chosen] of Object.values(kept)) chosen.splice(0, Infinity, ...chosen.filter(there));
       shapes.replaceChildren();
       marks.replaceChildren();
+      labels.replaceChildren();
       for (const room of rooms) {
         const corners = room.points.map(place);
         const group = svg("g", { class: "room", style: `--tint: ${tints[rooms.indexOf(room) % tints.length]}`, role: "checkbox", tabindex: 0, "aria-label": roomName(room), "data-id": room.id }, shapes);
@@ -581,7 +588,7 @@
           const values = corners.map((corner) => corner[axis]);
           return (Math.min(...values) + Math.max(...values)) / 2;
         });
-        svg("text", { x: middle[0], y: middle[1] }, group);
+        svg("text", { x: middle[0], y: middle[1], "data-id": room.id }, labels);
         group.addEventListener("click", () => toggle(room.id));
         group.addEventListener("keydown", (event) => {
           if (event.key !== " " && event.key !== "Enter") return;
@@ -880,6 +887,7 @@
           byId("result").textContent = "";
           refusedIn = null;
         }
+        if (state.missing.includes("connection to the robot")) return show(t("Robot offline"), t("Wait a minute. If that doesn't help, take it off the dock, switch it off and on again, and put it back."), false);
         if (state.missing.length) return show(t("Not available"), t("Missing: {0}.", state.missing.map((name) => t(name)).join(", ")), false);
         const age = state.age === null ? t("The robot has not reported a state yet.") : state.age < 120 ? "" : t("Last report {0} min ago.", Math.round(state.age / 60));
         const details = [age];
@@ -983,6 +991,8 @@
     byId("old-zones").addEventListener("click", () => send(t("No-go zones"), "oldzones"));
     byId("rebuild").addEventListener("click", () => confirm(t("Delete the robot's map?\n\nIt makes a new one during the next cleaning. Room names, divided rooms and no-go zones are gone then, so the robot may also drive where it must not.\n\nYou can load the last backup again under Saved maps.")) && send(t("Rebuild map"), "rebuild"));
     byId("load").addEventListener("click", () => send(t("Quiet hours"), "timers"));
+    // Fresh ones each time, because the robot takes changes only together with its other timers.
+    document.querySelector("#tiles [data-view=quiet]").addEventListener("click", () => byId("load").click());
     byId("quiet-save").addEventListener("click", () => send(t("Quiet hours"), "quiet", { on: byId("quiet-on").checked, start: byId("quiet-start").value, end: byId("quiet-end").value }));
     byId("save").addEventListener("click", async () => {
       if (tab === "split") {
@@ -1078,9 +1088,16 @@
       day.setAttribute("aria-pressed", false);
       byId("days").append(day);
     });
-    byId("plan").addEventListener("click", () => send(t("Schedule"), "schedule", {
-      time: byId("time").value, days: [...byId("days").children].flatMap((day, i) => day.getAttribute("aria-pressed") === "true" ? [i] : []), ids: planned.length ? planned : null, passes: byId("plan-twice").checked ? 2 : 1,
-    }));
+    byId("plan").addEventListener("click", async () => {
+      const saved = await send(t("Schedule"), "schedule", {
+        time: byId("time").value, days: [...byId("days").children].flatMap((day, i) => day.getAttribute("aria-pressed") === "true" ? [i] : []), ids: planned.length ? planned : null, passes: byId("plan-twice").checked ? 2 : 1,
+      });
+      if (!saved) return;
+      for (const day of byId("days").children) day.setAttribute("aria-pressed", false);
+      byId("plan-twice").checked = false;
+      planned = [];
+      showPlan();
+    });
     for (const box of document.querySelectorAll("[data-switch]")) box.addEventListener("change", () => {
       changedSwitch = Date.now();
       send(box.labels[0].textContent, "switch", { name: box.dataset.switch, on: box.checked });
