@@ -222,8 +222,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   that was sent, and the next report puts them right. The view from behind the robot is the
   same SVG map, tilted and turned with CSS.
   Voice packages: when the vendor app installs one, the proxy keeps the file (the last four,
-  up to 16 MB each) and can install it again like a saved map (`21027`). Their format is
-  unknown; the log shows the first bytes.
+  up to 24 MB each) and can install it again like a saved map (`21027`). If its own download
+  fails or the file is larger, it gives the robot the vendor's address instead. Their format
+  is unknown; the log shows the first bytes.
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
   session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.
