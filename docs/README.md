@@ -202,11 +202,16 @@ in `k3s-bootstrap`'s `argocd.tf`.
   refuses if it read the list more than two minutes ago.
   The page has four views: cleaning, map, schedules, and a toolbox with the rest. Rotating
   the map only turns it in that browser.
-  Saved maps are whole map reports, the last five, in `maps.json` on the small volume. To
-  put one back (`21025`) or to let the robot forget its map (`21024` `cancleMap`), the
-  robot must be on its dock, and the current map is saved first. The robot downloads a
-  saved map under the cloud's own name; the proxy answers that one random path for five
-  minutes and nothing else there.
+  Saved maps are the robot's own backups, the last six, in `maps.json` on the small volume.
+  It uploads one from time to time (`/clean/record/uploadMapFile`, a gzipped binary file with
+  its MD5); no known command asks for one. To load one (`21025`) or to let the robot forget its
+  map (`21024` `cancleMap`), the robot must be on its dock and the current map must have a
+  backup. The robot downloads the file over plain HTTP under the cloud's own name; the proxy
+  answers that one random path for five minutes and nothing else there.
+  A backup holds the rooms but **not the no-go zones**. The proxy takes those from the robot's
+  reports of the same map, and after loading it starts no cleaning, scheduled ones included,
+  until a button on the page has put them back and the robot reports them. The vendor app is not held back. A map counts
+  as loaded once the robot reports exactly the backup's rooms.
   Remote control (ADR 0043) opens on the push channel (`21026`); the robot then names a UDP
   port and takes the speed there five times a second. It is the one thing for which the
   proxy may reach into the LAN, and only to the robot's fixed address. The proxy stops the
