@@ -214,6 +214,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   driving. The pad stays locked until two tests on the page have passed: opening the mode
   without moving, and a short drive after which the robot must stop although no packet
   comes. Their results are in `state.json`; the log shows the port.
+  The robot answers each packet from another UDP port than the one it named, so its answers
+  end at the homeserver's NAT. The proxy does without them: the mode and the position come
+  from the robot's usual reports, every two to three seconds.
   Voice packages: when the vendor app installs one, the proxy keeps the file (the last four,
   up to 16 MB each) and can install it again like a saved map (`21027`). Their format is
   unknown; the log shows the first bytes.
