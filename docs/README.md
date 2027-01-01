@@ -190,6 +190,13 @@ in `k3s-bootstrap`'s `argocd.tf`.
   of these queries.
   A zone cleaning is the vendor app's batch of `21023` (the rectangle) and `21005`; it
   leaves the stored no-go zones (`21003`) alone.
+  Saving no-go zones or walls sends the whole list (`21003`), because the robot replaces
+  all of them. The proxy builds it from the robot's last map report and refuses if that
+  is older than two minutes.
+  Schedules are the proxy's own, not the robot's: it starts them in German time, up to
+  five minutes late, and not while the robot is busy. With the proxy down none starts.
+  Schedules, room names, past cleanings and messages are on the small volume, which is
+  not backed up. Room names show only on this page.
   The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
