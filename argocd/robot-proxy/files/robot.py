@@ -577,6 +577,7 @@ class Robot:
                 if self.driving is not driving:
                     raise asyncio.CancelledError
                 link.step()
+                self.reckon(*link.speed)
                 await asyncio.sleep(DRIVE_STEP)
 
         async def reported_position():
@@ -641,6 +642,22 @@ class Robot:
             if self.driving is driving:
                 self.driving = None
 
+    def reckon(self, forward, turn):
+        """Where it should be one step later. The next report, every two or three seconds, puts it right."""
+        x, y, angle = self.pose()
+        if x is None or angle is None:
+            return
+        angle += turn * DRIVE_STEP * 1000
+        step = forward * DRIVE_STEP * 1000
+        self.status["pos"] = [x + step * math.cos(angle / 1000), y + step * math.sin(angle / 1000)]
+        self.status["phi"] = angle
+
+    def pose(self):
+        """Millimeters, and the direction it faces in thousandths of a radian."""
+        x, y = next(iter(points([self.status.get("pos")])), (None, None))
+        angle = self.status.get("phi")
+        return x, y, angle if type(angle) in (int, float) else None
+
     def drive(self, choice):
         """The pad: x to the right and y forward, from -1 to 1."""
         x, y, order = choice.get("x"), choice.get("y"), choice.get("order")
@@ -656,7 +673,7 @@ class Robot:
             link.speed = round(y * SPEEDS[0 if y > 0 else 1], 3), round(-x * SPEEDS[2], 3)
             if x or y:
                 link.driven = link.told
-        return {}
+        return {"pose": self.pose(), "speed": link.speed if link else (0, 0)}
 
     def offered(self, path):
         """The file that the robot was told to download, for a few minutes."""
@@ -787,7 +804,8 @@ class Robot:
             "power": self.status.get("workNoisy"),
             "volume": number("vol"),
             "error": next((e for e in errors if type(e) is int and e), None) if isinstance(errors, list) else None,
-            "position": next(iter(points([self.status.get("pos")])), None),
+            "pose": self.pose(),
+            "speed": self.driving["link"].speed if self.driving and self.driving["link"] else (0, 0),
             "map": self.map_version,
             "walls": self.walls_version,
             "run": self.run,
@@ -1618,7 +1636,7 @@ def demo():
         assert asked()[0] == "30000" and asked() == ("21015", "") and asked() is None
         assert len(lines) == logged
         assert {k: v for k, v in state().items() if v is not None} == {
-            "missing": [], "map": 1, "walls": 0, "trail": 0, "details": 1, "switches": {}, "totals": [None, None, None]}
+            "missing": [], "map": 1, "walls": 0, "trail": 0, "details": 1, "switches": {}, "totals": [None, None, None], "pose": [None] * 3, "speed": [0, 0]}
 
         # The trail follows the reported positions, goes on after charging, and starts over with a new cleaning.
         def moves(mode, clean_id, seconds, *pos):
@@ -1860,7 +1878,7 @@ def demo():
         assert {**state(), "age": 0, "map": 0, "details": 0} == {
             "undo": None, "details": 0, "switches": {}, "totals": [None, None, None],
             "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
-            "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0, "walls": 2, "run": robot.run, "trail": len(robot.trail),
+            "power": "auto", "volume": 3, "error": None, "pose": [7, 8, None], "speed": [0, 0], "map": 0, "walls": 2, "run": robot.run, "trail": len(robot.trail),
         }
         robot.report("/clean/dev/event", 'data={"infoType":20001,"data":{"mode":"sweep","errorState":[12]}}')
         assert state()["error"] == 12
@@ -1976,6 +1994,12 @@ async def remote_demo(robot, press, injected, lines, settle):
         assert press("drive", token=token, x=0, y=1, order=2) == 200
         await asyncio.sleep(0.5)
         assert speed == [0.2, 0]
+        # Between two reports it is where the speed should have brought it.
+        silent[0], robot.status["pos"], robot.status["phi"] = True, [0, 0], 1571
+        await asyncio.sleep(1)
+        x, y, angle = robot.pose()
+        assert abs(x) < 5 and 150 < y < 250 and angle == 1571, robot.pose()
+        silent[0] = False
         # Directions as a finger gives them, in the longest form and late in a session.
         robot.driving["link"].packets = 99999
         assert press("drive", token=token, x=0.7123456789012345, y=-0.7012345678901234, order=3) == 200
