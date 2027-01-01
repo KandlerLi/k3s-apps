@@ -224,6 +224,13 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Voice packages (`21027`): when the vendor app installs one, the proxy remembers its address
   and can install it again; the robot downloads it only if it lacks that version. A package is
   a plain `tar.gz` of about 150 MP3 files (`Q001.mp3` and so on), without a signature in it.
+  Our own voice ("Kehoo") is the vendor's German package with the "find robot" announcement
+  (`Q045.mp3`) replaced by `files/find.mp3`, spoken by the free (CC0) Piper voice
+  `de_DE-kerstin-low`. The vendor's recordings are not ours to publish, so the proxy builds the
+  package itself on first use: it downloads the original (only served over plain HTTP, hence
+  egress on port 80; checked against the MD5 in the app's encrypted command) and our sound
+  from GitHub (pinned SHA-256), keeps the result on its volume, and lets the robot download it under
+  the cloud's name. It has its own id, so the original stays on the robot.
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
   session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.
