@@ -2,16 +2,27 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Robot vacuum</title>
-  <link rel="icon" href="data:,">
+  <!-- Like an app: only the map can be enlarged. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Kehoo</title>
+  <meta name="apple-mobile-web-app-title" content="Kehoo">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%235f4b8b'/%3E%3Cg fill='none' stroke-linecap='round'%3E%3Ccircle cx='31' cy='31' r='17' stroke='%23fff' stroke-width='6.5'/%3E%3Cpath d='M36 36l14 14' stroke='%235f4b8b' stroke-width='12'/%3E%3Cpath d='M36 36l14 14' stroke='%237fe0c3' stroke-width='6.5'/%3E%3C/g%3E%3Ccircle cx='31' cy='22.5' r='2.5' fill='%237fe0c3'/%3E%3C/svg%3E">
+  <!-- Public, because iOS may load it without the session. -->
+  <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/icon.png">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <script src="texts.js"></script>
   <style>
     /* Colors follow argocd/landing-page/files/style.css. */
     :root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --muted: #5a5a5a; --accent: #5f4b8b; --border: #e2e2e2; --card: #f7f7f8; }
     @media (prefers-color-scheme: dark) { :root { --bg: #14161a; --fg: #eaeaea; --muted: #a3a3a3; --accent: #a695d6; --border: #2a2d33; --card: #1c1f24; } }
     * { box-sizing: border-box; }
+    html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+    button { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
     body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
-    main { display: flex; flex-direction: column; max-width: 30rem; min-height: 100dvh; margin: 0 auto; padding: 1rem 1rem 0; }
+    main { display: flex; flex-direction: column; max-width: 30rem; min-height: 100dvh; margin: 0 auto; padding: calc(1rem + env(safe-area-inset-top)) 1rem 0; }
     header { margin-bottom: .75rem; }
     .unseen { position: absolute; clip-path: inset(50%); }
     section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: .75rem 1rem; margin-bottom: .75rem; }
@@ -29,9 +40,9 @@
     nav { display: flex; }
     nav button { flex: 1; min-height: 3.5rem; padding: .3rem 0 0; background: none; border: 0; border-radius: 0; color: var(--muted); font-weight: 400; }
     nav button[aria-current=true] { color: var(--accent); font-weight: 700; box-shadow: inset 0 3px var(--accent); }
-    #map { display: block; width: 100%; max-height: 50vh; }
-    #frame { overflow: auto; max-height: 50vh; margin-bottom: .5rem; }
-    #frame.big #map { width: 220%; max-height: none; }
+    #map { display: block; margin: 0 auto; }
+    #frame { overflow: hidden; touch-action: pan-y; margin-bottom: .5rem; overscroll-behavior: contain; }
+    #frame.big { overflow: auto; touch-action: none; cursor: grab; }
     .room { cursor: pointer; outline: none; }
     .room polygon { fill: var(--tint); fill-opacity: .4; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
     .room:hover polygon, .room:focus-visible polygon { stroke: var(--accent); stroke-width: 3; }
@@ -61,7 +72,18 @@
     .busy[data-view=clean] :is(#tabs, #passes-row, #selection, #clear) { display: none; }
     .busy #suction { margin-top: 0; }
     .busy[data-view=clean] .room { pointer-events: none; }
-    .busy[data-view=clean] #zoom { margin-left: auto; }
+    .busy[data-view=clean] #rotate, [data-view=remote] #zoom { margin-left: auto; }
+    [data-view=remote] :is(#tabs, #selection, #clear, #rotate) { display: none; }
+    [data-view=remote] .room { pointer-events: none; }
+    [data-view=remote] #back { order: -1; }
+    [data-view=remote] header { order: -2; }
+    [data-view=remote] #frame { margin: 0; }
+    #remote-result:not(:empty), ul + #voice { margin: .75rem 0; }
+    #pad { position: relative; width: min(15rem, 70vw, 34vh); aspect-ratio: 1; margin: 1rem auto .25rem; border: 2px solid var(--accent); border-radius: 50%; touch-action: none; cursor: grab; background: radial-gradient(circle, transparent 12%, var(--bg) 13%); }
+    #pad .icon { position: absolute; inset: .5rem auto auto calc(50% - .75rem); color: var(--muted); }
+    #knob { position: absolute; inset: 35%; border-radius: 50%; background: var(--accent); pointer-events: none; }
+    #pad:focus-visible { outline: 3px solid var(--fg); outline-offset: 3px; }
+    #remote-open { width: 100%; margin-top: .75rem; }
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-top: 1px solid var(--border); }
     li span:last-child { text-align: right; }
@@ -80,8 +102,9 @@
     li > :is(label, span):has(.icon) { display: flex; align-items: center; gap: .75rem; }
     li > :is(label, span) .icon { color: var(--accent); }
     section > ul:first-child > li:first-child { border-top: 0; }
-    #tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin-bottom: .75rem; }
-    #tiles button { min-height: 6.5rem; gap: .5rem; padding: .5rem; border-radius: 1rem; font-weight: 400; }
+    #tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin-bottom: .75rem; }
+    #tiles button { min-height: 6.5rem; gap: .5rem; padding: .5rem .25rem; border-radius: 1rem; font-weight: 400; hyphens: auto; }
+    #tiles span { max-width: 100%; overflow-wrap: break-word; }
     #tiles .icon { width: 2rem; height: 2rem; color: var(--accent); }
     #tiles .due::after { content: "due"; padding: 0 .5rem; border-radius: 1rem; background: #d33; color: #fff; font-size: .75rem; }
     #maps { margin-top: .75rem; }
@@ -115,7 +138,6 @@
     <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol>
     <symbol id="i-wall" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6"/></symbol>
     <symbol id="i-join" viewBox="0 0 24 24"><path d="M4 5h7v14H4zM13 5h7v14h-7zM8 12h8"/></symbol>
-    <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 8v5M8 10.5h5"/></symbol>
     <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10H9"/></symbol>
     <symbol id="i-clear" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -131,7 +153,7 @@
     <symbol id="i-find" viewBox="0 0 24 24"><path d="M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11z"/><circle cx="12" cy="10" r="2"/></symbol>
     <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4.5 4.5 0 0 1 5.5-3l-3 3 .5 1.5 1.5.5 3-3a4.5 4.5 0 0 1-6 6L8 19.5A2.5 2.5 0 0 1 4.5 16z"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 1.5H4zM10 21h4"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M5.300 18.700l2.100-2.100M16.600 7.400l2.100-2.100"/><circle cx="12" cy="12" r="6.5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="6.5"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
     <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z"/></symbol>
     <symbol id="i-carpet" viewBox="0 0 24 24"><path d="M4 7h16v10H4zM7 7v10M17 7v10M4 4v3M8 4v3M12 4v3M16 4v3M20 4v3M4 17v3M8 17v3M12 17v3M16 17v3M20 17v3"/></symbol>
@@ -139,22 +161,26 @@
     <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6a8 8 0 1 0 10 0"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+    <symbol id="i-remote" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M12 7V3M10 5l2-2 2 2M12 17v4M10 19l2 2 2-2M7 12H3M5 10l-2 2 2 2M17 12h4M19 10l2 2-2 2"/></symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
   </svg>
   <main>
-    <h1 class="unseen">Robot vacuum</h1>
+    <h1 class="unseen">Kehoo</h1>
     <header>
       <div class="row"><p id="mode" aria-live="polite">…</p><p id="battery" aria-label="Battery"></p></div>
       <p id="problem" role="alert" hidden></p>
       <p id="detail"></p>
     </header>
-    <section id="rooms" data-views="clean map" hidden>
+    <section id="rooms" data-views="clean map remote" hidden>
       <div class="choice" id="tabs" role="group" aria-label="What to mark on the map">
         <button data-tab="rooms" data-views="clean"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Rooms</span></button><button data-tab="zone" data-views="clean"><svg class="icon" aria-hidden="true"><use href="#i-zone"/></svg><span>Zone or spot</span></button><button data-tab="edit" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg><span>Rooms</span></button><button data-tab="split" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg><span>Divide</span></button><button data-tab="forbid" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-ban"/></svg><span>No-go</span></button><button data-tab="wall" data-views="map"><svg class="icon" aria-hidden="true"><use href="#i-wall"/></svg><span>Wall</span></button>
       </div>
       <div id="frame"><svg id="map" role="group" aria-label="Map">
         <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><g id="drawn"></g><circle id="robot" r="170" visibility="hidden"/>
       </svg></div>
-      <div class="row"><p id="selection"></p><button class="small" id="clear" aria-label="Clear the selection" hidden><svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg></button><button class="small" id="rotate" aria-label="Rotate the map"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button><button class="small" id="zoom" aria-label="Enlarge the map" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-zoom"/></svg></button></div>
+      <div class="row"><p id="selection"></p><button class="small" id="clear" aria-label="Clear the selection" hidden><svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg></button><button class="small" id="rotate" aria-label="Rotate the map"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button><button class="small" id="zoom" aria-label="Show the whole map" hidden><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button></div>
       <div class="row wrap" id="room" hidden><button class="small needs-robot" id="rename"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Rename</span></button><select class="needs-robot" id="room-power" aria-label="Suction in this room"><option value="">Suction as set</option><option value="quiet">Always quiet</option><option value="auto">Always standard</option><option value="strong">Always strong</option><option value="max">Always max</option></select></div>
     </section>
     <section data-views="clean">
@@ -187,6 +213,8 @@
       <button class="needs-robot" data-command="find" disabled><svg class="icon" aria-hidden="true"><use href="#i-find"/></svg><span>Find robot</span></button>
       <button data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>Messages</span></button>
       <button data-view="quiet"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span>Quiet hours</span></button>
+      <button data-view="remote"><svg class="icon" aria-hidden="true"><use href="#i-remote"/></svg><span>Remote control</span></button>
+      <button data-view="voices"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span>Voice</span></button>
       <button data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span>Settings</span></button>
     </div>
     <div class="row" id="back" hidden><button class="small" aria-label="Back to the toolbox"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button><h2></h2></div>
@@ -215,8 +243,21 @@
         <div class="row"><span></span><button class="small needs-robot" id="quiet-save" disabled>Save</button></div>
       </div>
     </section>
+    <section data-views="remote">
+      <p id="remote-result" role="status"></p>
+      <p class="muted" id="remote-text"></p>
+      <div id="pad" tabindex="0" role="application" aria-label="Drive: drag, or use the arrow keys" hidden><svg class="icon" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><div id="knob"></div></div>
+      <button class="needs-robot main" id="remote-open" disabled></button>
+    </section>
+    <section data-views="voices">
+      <p class="muted">Choose a voice once in the vendor's app. It is then kept here and can be put back at any time.</p>
+      <ul id="voices"></ul>
+      <p class="muted" id="voice"></p>
+      <button class="small needs-robot" id="ask-voice" disabled>Which voice is it using?</button>
+    </section>
     <section data-views="settings">
       <ul>
+        <li><label for="language"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>Language</label><select id="language"></select></li>
         <li><label for="volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>Volume</label><input class="needs-robot" id="volume" type="range" min="0" max="10" disabled></li>
         <li><label for="led"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg>Light on the robot</label><input class="needs-robot" type="checkbox" id="led" data-switch="led" disabled></li>
         <li><label for="boost"><svg class="icon" aria-hidden="true"><use href="#i-carpet"/></svg>More suction on carpet</label><input class="needs-robot" type="checkbox" id="boost" data-switch="boost" disabled></li>
@@ -244,12 +285,24 @@
   <script>
     const names = { sweep: "Cleaning", reAppointClean: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
     const byId = (id) => document.getElementById(id);
+    // English is what the page is written in; texts.js holds the others, in the order of this list.
+    const languages = { en: "English", de: "Deutsch", fr: "Français", es: "Español" };
+    const wanted = [localStorage.getItem("language"), ...navigator.languages].map((name) => name?.slice(0, 2));
+    const language = wanted.find((name) => name in languages) ?? "en";
+    const locale = navigator.languages.find((name) => name.startsWith(language)) ?? language;
+    const t = (text, ...values) => (texts[text]?.[Object.keys(languages).indexOf(language) - 1] ?? text).replace(/\{(\d)\}/g, (_, i) => values[i]);
+    document.documentElement.lang = language;
+    for (const walk = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); walk.nextNode();) {
+      const text = walk.currentNode.data.trim();
+      if (text) walk.currentNode.data = t(text);
+    }
+    for (const element of document.querySelectorAll("[aria-label]")) element.setAttribute("aria-label", t(element.getAttribute("aria-label")));
     const controls = [...document.querySelectorAll(".needs-robot")];
 
     const get = (path) => fetch(path, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) });
 
     let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [], tab = "rooms", marked = [], current = null, corner = null, blocked = [], detailsDrawn = null, changedSwitch = 0, view = "clean", mode = null, planned = [];
-    const kept = { clean: ["rooms", [], []], map: ["edit", [], []] };
+    const kept = { clean: ["rooms", [], []], map: ["edit", [], []], remote: ["edit", [], []] };
 
     function show(title, detail, usable) {
       byId("mode").textContent = title;
@@ -274,9 +327,10 @@
     const unplace = (point) => { const [x, y] = turned(point, (4 - turns) % 4); return [-x || 0, y || 0]; };
     const tints = ["#5bb8e8", "#f2a65a", "#5fd0b0", "#9d9bf0", "#f28b74", "#e6c84f", "#a5adb5", "#d68ad0", "#8fc96a"];
     const label = (id, text) => { byId(id).lastElementChild.textContent = text; };
-    const roomName = (room) => /^(unnamed)?$/i.test(room.name) ? `Room ${room.id}` : room.name;
+    const roomName = (room) => /^(unnamed)?$/i.test(room.name) ? t("Room {0}", room.id) : room.name;
 
-    const weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+    // The first of January 2024 was a Monday.
+    const weekdays = [1, 2, 3, 4, 5, 6, 7].map((day) => new Date(2024, 0, day).toLocaleDateString(language, { weekday: "short" }).slice(0, 2));
     // Hours of use until the vendor app says to replace or clean it.
     const wornParts = { filter: ["Filter", 150], mainBrush: ["Main brush", 300], sideBrush: ["Side brush", 200], sensors: ["Sensors (clean them)", 30] };
     const kinds = { smart: "Whole home", total: "Whole home", area: "Zone", smartArea: "Rooms" };
@@ -298,7 +352,7 @@
       6097: "Battery low", 6105: "Can't switch off on the dock", 6126: "Position not found, start it again", 6127: "Dock not found", 6128: "Schedule left out, it was busy", 6129: "Battery too low", 6134: "Paused", 6135: "Goes on after the quiet hours",
       6140: "Battery low, less suction", 6200: "The dust bin is back", 6201: "Check whether the dust bin is full", 6202: "Switches off after 12 hours of rest", 6203: "Switches off after 12 hours of rest",
     };
-    const problem = (code) => problems[code] ?? `Message ${code}`;
+    const problem = (code) => code in problems ? t(problems[code]) : t("Message {0}", code);
 
     function toggle(id) {
       selected = selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id];
@@ -327,15 +381,15 @@
       const chosen = rooms.filter((room) => !selected.length || selected.includes(room.id));
       byId("map").classList.toggle("drawing", !["rooms", "edit"].includes(tab));
       for (const button of byId("tabs").children) button.setAttribute("aria-pressed", button.dataset.tab === tab);
-      byId("selection").textContent = sizes || (names.length ? `${names.join(", ")} · ${Math.round(chosen.reduce((sum, room) => sum + size(room), 0))} m²` : hints[tab]);
+      byId("selection").textContent = sizes || (names.length ? `${names.join(", ")} · ${Math.round(chosen.reduce((sum, room) => sum + size(room), 0))} m²` : t(hints[tab]));
       byId("clear").hidden = !selected.length && !marked.length;
       const only = tab === "edit" && selected.length === 1 && rooms.find(({ id }) => id === selected[0]);
       byId("room").hidden = !only;
       if (only) byId("room-power").value = only.power ?? "";
       byId("save").hidden = !marked.length || !["forbid", "wall", "split"].includes(tab);
       byId("merge").hidden = tab !== "edit" || selected.length !== 2;
-      label("save", tab === "split" ? "Divide room" : flat ? "Save wall" : "Save no-go zone");
-      label("start", tab === "zone" ? marked.length > 1 ? `Clean ${marked.length} zones` : "Clean zone" : !selected.length ? "Clean whole home" : selected.length === 1 ? "Clean 1 room" : `Clean ${selected.length} rooms`);
+      label("save", t(tab === "split" ? "Divide room" : flat ? "Save wall" : "Save no-go zone"));
+      label("start", tab === "zone" ? marked.length > 1 ? t("Clean {0} zones", marked.length) : t("Clean zone") : !selected.length ? t("Clean whole home") : selected.length === 1 ? t("Clean 1 room") : t("Clean {0} rooms", selected.length));
     }
 
     function showPlan() {
@@ -344,7 +398,7 @@
         chip.setAttribute("aria-pressed", planned.includes(room.id));
         return chip;
       }));
-      byId("planned").textContent = `${planned.length ? "Cleans the chosen rooms in that order" : "No room chosen: cleans the whole home"}. Starts only while the robot is not busy.`;
+      byId("planned").textContent = `${t(planned.length ? "Cleans the chosen rooms in that order." : "No room chosen: cleans the whole home.")} ${t("Starts only while the robot is not busy.")}`;
     }
 
     // Only what makes sense now; all of it while the state is unknown.
@@ -357,7 +411,7 @@
       document.querySelector("[data-command=dock]").hidden = docked || mode === "backcharge";
     }
 
-    const pages = { maps: "Saved maps", report: "Cleaning report", parts: "Accessories", messages: "Messages", quiet: "Quiet hours", settings: "Settings" };
+    const pages = { maps: "Saved maps", report: "Cleaning report", parts: "Accessories", messages: "Messages", quiet: "Quiet hours", remote: "Remote control", voices: "Voice", settings: "Settings" };
 
     // The view is in the address, so that the phone's back gesture leads to the one before.
     function open() {
@@ -368,11 +422,41 @@
       for (const element of document.querySelectorAll("[data-views]")) element.hidden = !element.dataset.views.split(" ").includes(view);
       byId("rooms").hidden ||= !rooms.length;
       byId("back").hidden = !(view in pages);
-      byId("back").lastElementChild.textContent = pages[view] ?? "";
+      byId("back").lastElementChild.textContent = view in pages ? t(pages[view]) : "";
       for (const button of document.querySelectorAll("nav button")) button.setAttribute("aria-current", button.dataset.view === (view in pages ? "more" : view));
       byId("result").textContent = "";
       scrollTo(0, 0);
+      if (view !== "remote") leaveRemote();
+      fit();
       showSelection();
+    }
+
+    // How much the map is enlarged: two fingers, or the mouse wheel.
+    let scale = 1;
+    const fingers = new Map();
+    let dragged = 0;
+
+    // At first the whole map, in at most half the height of the screen, or less above the pad.
+    function fit() {
+      const frame = byId("frame"), map = byId("map"), { width, height } = map.viewBox.baseVal ?? {};
+      if (!frame.clientWidth || !width) return;
+      const whole = Math.min(frame.offsetWidth, innerHeight * (view === "remote" ? .3 : .5) * width / height);
+      frame.style.height = `${whole * height / width}px`;
+      map.style.width = `${whole * scale}px`;
+      map.style.height = `${whole * scale * height / width}px`;
+      frame.classList.toggle("big", scale > 1);
+      byId("zoom").hidden = scale === 1;
+    }
+
+    // Keeps the point of the map that is under x and y where it is, or moves it on to toX and toY.
+    function enlarge(next, x, y, toX = x, toY = y) {
+      const frame = byId("frame"), before = byId("map").getBoundingClientRect();
+      const part = [(x - before.left) / before.width, (y - before.top) / before.height];
+      scale = Math.min(8, Math.max(1, next));
+      if (scale < 1.02) scale = 1;
+      fit();
+      const after = byId("map").getBoundingClientRect();
+      frame.scrollBy(after.left + part[0] * after.width - toX, after.top + part[1] * after.height - toY);
     }
 
     async function draw(version) {
@@ -414,6 +498,7 @@
         const left = Math.min(...xs) - 200, top = Math.min(...ys) - 200;
         map.setAttribute("viewBox", `${left} ${top} ${Math.max(...xs) + 200 - left} ${Math.max(...ys) + 200 - top}`);
       }
+      fit();
       showSelection();
       showPlan();
       drawn = version;
@@ -488,52 +573,67 @@
       return element;
     }
 
-    const when = (seconds) => new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    function trash(action) {
+      const element = button("", action), icon = svg("svg", { class: "icon", "aria-hidden": true }, element);
+      svg("use", { href: "#i-trash" }, icon);
+      element.setAttribute("aria-label", t("Delete"));
+      return element;
+    }
+
+    function languageName(code) {
+      try { return new Intl.DisplayNames(language, { type: "language" }).of(code.replace("_", "-")); } catch { return code; }
+    }
+
+    const when = (seconds) => new Date(seconds * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 
     async function drawDetails(version) {
       const answer = await get("details");
       if (!answer.ok) return;
-      const { parts, history, messages, schedules, quiet, maps } = await answer.json();
+      const { parts, history, messages, schedules, quiet, maps, voices, voice } = await answer.json();
       list("maps", maps.map(({ id, at, rooms }) => {
         const corners = rooms.flat().map(place), xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]), left = Math.min(...xs), top = Math.min(...ys);
         const plan = svg("svg", { class: "plan", "aria-hidden": true, viewBox: corners.length ? `${left} ${top} ${Math.max(...xs) - left} ${Math.max(...ys) - top}` : "0 0 1 1" });
         for (const ring of rooms) svg("polygon", { points: ring.map(place).join(" ") }, plan);
-        const buttons = document.createElement("div"), remove = button("", () => confirm("Delete this saved map?") && send("Delete map", "dropmap", { id })), icon = svg("svg", { class: "icon", "aria-hidden": true });
-        svg("use", { href: "#i-trash" }, icon);
-        remove.append(icon);
-        remove.setAttribute("aria-label", "Delete");
+        const buttons = document.createElement("div");
         buttons.className = "row";
-        buttons.append(button("Use", () => confirm("Put this map on the robot?\n\nThis has not been tried on a real robot yet. The current map is saved here first. Then check rooms and no-go zones on the map before you start a cleaning.") && send("Use map", "usemap", { id })), remove);
+        buttons.append(button(t("Use"), () => confirm(t("Put this map on the robot?\n\nThis has not been tried on a real robot yet. The current map is saved here first. Then check rooms and no-go zones on the map before you start a cleaning.")) && send(t("Use map"), "usemap", { id })), trash(() => confirm(t("Delete this saved map?")) && send(t("Delete map"), "dropmap", { id })));
         const text = document.createElement("div");
         text.append(plan, document.createElement("br"), when(at));
         return [text, buttons];
-      }), "None yet.");
+      }), t("None yet."));
+      list("voices", voices.map(({ md5, lang, at }) => {
+        const buttons = document.createElement("div");
+        buttons.className = "row";
+        buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
+        return [`${languageName(lang)}, ${when(at)}`, buttons];
+      }), t("None yet."));
+      byId("voice").textContent = voice ? t("The robot speaks: {0}", languageName(voice)) : "";
       byId("quiet").hidden = !quiet;
       byId("load").hidden = Boolean(quiet);
       if (quiet && !byId("quiet").contains(document.activeElement)) { byId("quiet-on").checked = quiet.on; byId("quiet-start").value = quiet.start; byId("quiet-end").value = quiet.end; }
       list("parts", Object.entries(parts ?? {}).map(([name, seconds]) => {
-        const [label, hours] = wornParts[name];
+        const label = t(wornParts[name][0]), hours = wornParts[name][1];
         const left = Math.max(0, Math.round(100 - seconds / 36 / hours)), text = document.createElement("div"), meter = document.createElement("meter");
         Object.assign(meter, { className: "meter", max: 100, low: 20, high: 50, optimum: 100, value: left });
         text.append(`${label}: ${left} %`, meter);
-        return [text, button("Reset", () => confirm(`${label}: replaced or cleaned? This sets it back to 100 %.`) && send(`Reset ${label}`, "reset", { part: name }))];
-      }), "The robot has not reported them yet.");
+        return [text, button(t("Reset"), () => confirm(t("{0}: replaced or cleaned? This sets it back to 100 %.", label)) && send(t("Reset {0}", label), "reset", { part: name }))];
+      }), t("The robot has not reported them yet."));
       document.querySelector("[data-view=parts]").classList.toggle("due", Object.entries(parts ?? {}).some(([name, seconds]) => seconds / 3600 >= wornParts[name][1]));
-      list("messages", messages.map(({ at, code }) => [problem(code), when(at)]), "None yet.");
-      list("history", history.map(({ at, area, seconds, kind }) => [`${when(at)}, ${kinds[kind] ?? "Cleaning"}`, `${area} m², ${Math.round(seconds / 60)} min`]), "None since this page keeps them.");
+      list("messages", messages.map(({ at, code }) => [problem(code), when(at)]), t("None yet."));
+      list("history", history.map(({ at, area, seconds, kind }) => [`${when(at)}, ${t(kinds[kind] ?? "Cleaning")}`, `${area} m², ${Math.round(seconds / 60)} min`]), t("None yet."));
       list("schedules", schedules.map(({ id, time, days, ids, passes }) => [
-        `${time} ${days.length === 7 ? "daily" : days.map((day) => weekdays[day]).join(", ")}: ${ids ? ids.map((room) => rooms.find((known) => known.id === room)).map((room) => room ? roomName(room) : "missing room").join(", ") : "whole home"}${passes === 2 ? " ×2" : ""}`,
-        button("Remove", () => send("Schedule", "unschedule", { id })),
-      ]), "None.");
+        `${time} ${days.length === 7 ? t("daily") : days.map((day) => weekdays[day]).join(", ")}: ${ids ? ids.map((room) => rooms.find((known) => known.id === room)).map((room) => room ? roomName(room) : t("missing room")).join(", ") : t("whole home")}${passes === 2 ? " ×2" : ""}`,
+        button(t("Remove"), () => send(t("Schedule"), "unschedule", { id })),
+      ]), t("None yet."));
       detailsDrawn = version;
     }
 
     function showStatus(state) {
       for (const box of document.querySelectorAll("[data-switch]")) if (Date.now() - changedSwitch > 10000 && box.dataset.switch in state.switches) box.checked = state.switches[box.dataset.switch];
       byId("undo").hidden = !state.undo;
-      label("undo", `Undo change to ${state.undo}`);
+      label("undo", t(state.undo === "rooms" ? "Undo change to rooms" : "Undo change to no-go zones"));
       const [area, seconds, count] = state.totals;
-      byId("totals").textContent = [area !== null && `${area} m²`, seconds !== null && `${Math.round(seconds / 3600)} h`, count !== null && `${count} cleanings`].filter(Boolean).join(", ");
+      byId("totals").textContent = [area !== null && `${area} m²`, seconds !== null && `${Math.round(seconds / 3600)} h`, count !== null && t("{0} cleanings", count)].filter(Boolean).join(", ");
       byId("battery").textContent = state.battery === null ? "" : `${state.battery} %`;
       byId("battery").style.setProperty("--level", `${state.battery}%`);
       byId("battery").style.setProperty("--charge", state.battery > 20 ? "#2a9d6f" : "#d33");
@@ -549,6 +649,89 @@
       }
     }
 
+    // Remote control. The proxy stops the robot if it hears nothing for 1.5 seconds.
+    let token = null, order = 0, heading = [0, 0], told = 0, holding = null;
+
+    const post = (path, body, more = {}) => fetch(`command/${path}`, { method: "POST", redirect: "manual", body: JSON.stringify(body), ...more });
+
+    async function tell() {
+      if (!token) return;
+      told = Date.now();
+      try {
+        const answer = await post("drive", { token, order: ++order, x: heading[0], y: heading[1] });
+        if (answer.status === 400) { token = null; refresh(); }
+      } catch {}
+    }
+
+    function head(x, y) {
+      const long = Math.max(1, Math.hypot(x, y)), before = heading;
+      // Small trembling in the middle is no direction.
+      heading = Math.hypot(x, y) < .15 ? [0, 0] : [x / long, y / long];
+      byId("knob").style.transform = `translate(${heading[0] * 110}%, ${heading[1] * -110}%)`;
+      const moving = heading.some(Boolean);
+      if (!moving) {
+        clearInterval(holding);
+        holding = null;
+        if (before.some(Boolean)) tell();
+      } else if (!holding) {
+        tell();
+        holding = setInterval(() => Date.now() - told >= (heading === sent ? 690 : 590) && (sent = heading, tell()), 100);
+      }
+    }
+    let sent = null;
+
+    function leaveRemote() {
+      if (!token) return;
+      token = null;
+      head(0, 0);
+      post("remote", { what: "leave" }, { keepalive: true }).catch(() => {});
+    }
+
+    function showRemote({ open, ready, checks, result }) {
+      if (open !== "drive") token = null;
+      const next = !checks.includes("connection") ? "connection" : !checks.includes("brake") ? "brake" : "drive", driving = ready && Boolean(token), button = byId("remote-open");
+      byId("pad").hidden = !driving;
+      if (!driving) head(0, 0);
+      button.dataset.what = driving || open === "drive" ? "leave" : next;
+      button.textContent = t(driving || open === "drive" ? "Stop driving" : open ? "Test is running …" : { connection: "1. Test the connection", brake: "2. Test the stopping", drive: "Start driving" }[next]);
+      if (open && open !== "drive") button.disabled = true;
+      byId("remote-text").textContent = t({
+        connection: "Opens remote control for two seconds and leaves it again. The robot does not move and may stand on its dock.",
+        brake: "The robot drives about 10 cm and then gets no command for a moment. It must stop by itself, or driving stays locked. Start a cleaning, pause it on free floor away from stairs, and stay next to it.",
+        drive: "Only drive where you see the robot, and away from stairs: whether it notices them and no-go zones here is unknown.",
+      }[next]);
+      byId("remote-text").hidden = driving;
+      byId("remote-result").textContent = !result || open ? "" : `${t(result.text)}${"after" in result ? ` (${t("driven {0} cm, then {1} cm more", result.moved, result.after)})` : ""}.`;
+    }
+
+    byId("remote-open").addEventListener("click", async () => {
+      const what = byId("remote-open").dataset.what;
+      if (what === "leave" && token) { leaveRemote(); return setTimeout(refresh, 500); }
+      try {
+        const answer = await post("remote", { what }), text = await answer.text();
+        if (answer.ok) { token = what === "drive" ? JSON.parse(text).token : null; order = 0; }
+        byId("result").textContent = answer.ok ? "" : t(answer.status === 400 ? text : "not sent");
+      } catch { byId("result").textContent = t("not sent"); }
+      for (const wait of [500, 1500]) setTimeout(refresh, wait);
+    });
+    const pad = byId("pad");
+    for (const name of ["pointerdown", "pointermove"]) pad.addEventListener(name, (event) => {
+      if (name === "pointerdown") pad.setPointerCapture(event.pointerId);
+      else if (!pad.hasPointerCapture(event.pointerId)) return;
+      const box = pad.getBoundingClientRect();
+      head((event.clientX - box.left) / box.width * 2 - 1, 1 - (event.clientY - box.top) / box.height * 2);
+    });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) pad.addEventListener(name, () => head(0, 0));
+    const arrows = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }, pressed = new Set();
+    for (const name of ["keydown", "keyup"]) pad.addEventListener(name, (event) => {
+      if (!(event.key in arrows)) return;
+      event.preventDefault();
+      pressed[name === "keydown" ? "add" : "delete"](event.key);
+      head(...[0, 1].map((axis) => [...pressed].reduce((sum, key) => sum + arrows[key][axis], 0)));
+    });
+    addEventListener("pagehide", leaveRemote);
+    document.addEventListener("visibilitychange", () => document.hidden && leaveRemote());
+
     let busy = false;
 
     async function refresh() {
@@ -558,11 +741,11 @@
       try {
         // Without a session Authelia redirects to its own host; that must end here, not in a CORS error.
         const answer = await get("state");
-        if (answer.type === "opaqueredirect" || answer.status === 401) return show("Signed out", "Reload the page to sign in again.", false);
+        if (answer.type === "opaqueredirect" || answer.status === 401) return show(t("Signed out"), t("Reload the page to sign in again."), false);
         if (!answer.ok) throw new Error();
         const state = await answer.json();
         if (last && state.refused !== null) {
-          byId("result").textContent = `${last}: refused by the robot (code ${state.refused})`;
+          byId("result").textContent = `${last}: ${t("refused by the robot (code {0})", state.refused)}`;
           last = "";
           refusedIn = state.mode;
         } else if (refusedIn !== null && refusedIn !== state.mode) {
@@ -570,17 +753,18 @@
           byId("result").textContent = "";
           refusedIn = null;
         }
-        if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
-        const age = state.age === null ? "The robot has not reported a state yet." : state.age < 120 ? "" : `Last report ${Math.round(state.age / 60)} min ago.`;
+        if (state.missing.length) return show(t("Not available"), t("Missing: {0}.", state.missing.map((name) => t(name)).join(", ")), false);
+        const age = state.age === null ? t("The robot has not reported a state yet.") : state.age < 120 ? "" : t("Last report {0} min ago.", Math.round(state.age / 60));
         const details = [age];
-        if (["sweep", "reAppointClean", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(`${state.area ?? 0} m² in ${Math.round(state.seconds / 60)} min.`);
-        show(state.mode ? names[state.mode] ?? state.mode : "State unknown", details.join(" "), true);
+        if (["sweep", "reAppointClean", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(t("{0} m² in {1} min.", state.area ?? 0, Math.round(state.seconds / 60)));
+        show(state.mode ? t(names[state.mode] ?? state.mode) : t("State unknown"), details.join(" "), true);
         byId("problem").textContent = state.error === null ? "" : `${problem(state.error)}.`;
         byId("problem").hidden = state.error === null;
         mode = state.mode;
         showActions();
         if (state.map !== drawn) await draw(state.map);
         showStatus(state);
+        showRemote(state.remote);
         if (state.details !== detailsDrawn) await drawDetails(state.details);
         // Extras: without them the page still controls the robot.
         try {
@@ -588,7 +772,7 @@
           await drawTrail(state);
         } catch {}
       } catch {
-        show("Proxy not reachable", "The robot can't be controlled right now.", false);
+        show(t("Proxy not reachable"), t("The robot can't be controlled right now."), false);
       } finally {
         busy = false;
       }
@@ -597,45 +781,44 @@
     async function send(label, command, choice = {}) {
       last = "";
       refusedIn = null;
-      byId("result").textContent = `${label}: sending …`;
+      byId("result").textContent = `${label}: ${t("sending …")}`;
       try {
         const answer = await fetch(`command/${command}`, { method: "POST", redirect: "manual", body: JSON.stringify(choice) });
         // Only means that it reached the robot; whether it obeys shows in the state, a refusal in the next refresh.
         const text = await answer.text();
         if (text === "sent") last = label;
-        byId("result").textContent = `${label}: ${answer.ok ? text : `not sent${answer.status === 400 ? ", " + text : ""}`}`;
+        byId("result").textContent = `${label}: ${answer.ok ? t(text) : t("not sent") + (answer.status === 400 ? ", " + t(text) : "")}`;
         setTimeout(refresh, 1000);
         return answer.ok;
       } catch {
-        byId("result").textContent = `${label}: not sent`;
+        byId("result").textContent = `${label}: ${t("not sent")}`;
       }
       setTimeout(refresh, 1000);
     }
 
     for (const button of document.querySelectorAll("[data-command]")) button.addEventListener("click", () => send(button.textContent.trim(), button.dataset.command));
-    for (const button of byId("power").children) button.addEventListener("click", () => send(`Suction ${button.textContent.trim()}`, "power", { mode: button.dataset.power }));
+    for (const button of byId("power").children) button.addEventListener("click", () => send(`${t("Suction")}: ${button.textContent.trim()}`, "power", { mode: button.dataset.power }));
     for (const button of byId("passes").children) button.addEventListener("click", () => {
       passes = Number(button.dataset.passes);
       for (const other of byId("passes").children) other.setAttribute("aria-pressed", other === button);
       showSelection();
     });
     byId("volume").addEventListener("input", () => { changedVolume = Date.now(); });
-    byId("volume").addEventListener("change", (event) => send(`Volume ${event.target.value}`, "volume", { value: Number(event.target.value) }));
+    byId("volume").addEventListener("change", (event) => send(`${t("Volume")} ${event.target.value}`, "volume", { value: Number(event.target.value) }));
     byId("clear").addEventListener("click", () => { selected = []; marked = []; showSelection(); });
     for (const button of byId("tabs").children) button.addEventListener("click", () => { tab = button.dataset.tab; selected = []; marked = []; showSelection(); });
     byId("rename").addEventListener("click", async () => {
-      const room = rooms.find(({ id }) => id === selected[0]), name = prompt("Name of this room:", roomName(room) === room.name ? room.name : "");
-      if (name !== null) await send("Name", "room", { ids: [room.id], name: name.slice(0, 30) });
+      const room = rooms.find(({ id }) => id === selected[0]), name = prompt(t("Name of this room:"), roomName(room) === room.name ? room.name : "");
+      if (name !== null) await send(t("Name"), "room", { ids: [room.id], name: name.slice(0, 30) });
     });
     const robotSide = ([x1, y1, x2, y2]) => [...unplace([x1, y1]), ...unplace([x2, y2])];
-    byId("merge").addEventListener("click", async () => { if (await send("Join rooms", "merge", { ids: selected })) selected = []; showSelection(); });
-    byId("undo").addEventListener("click", () => send("Undo", "undo"));
-    byId("zoom").addEventListener("click", () => {
-      const big = byId("frame").classList.toggle("big"), frame = byId("frame");
-      byId("zoom").setAttribute("aria-pressed", big);
-      if (big) frame.scrollTo((frame.scrollWidth - frame.clientWidth) / 2, (frame.scrollHeight - frame.clientHeight) / 2);
-    });
-    byId("room-power").addEventListener("change", (event) => send("Suction in this room", "room", { ids: [selected[0]], power: event.target.value }));
+    byId("merge").addEventListener("click", async () => { if (await send(t("Join rooms"), "merge", { ids: selected })) selected = []; showSelection(); });
+    byId("undo").addEventListener("click", () => send(t("Undo"), "undo"));
+    byId("zoom").addEventListener("click", () => { scale = 1; fit(); });
+    byId("ask-voice").addEventListener("click", () => send(t("Voice"), "askvoice"));
+    for (const [code, name] of Object.entries(languages)) byId("language").add(new Option(name, code, false, code === language));
+    byId("language").addEventListener("change", (event) => { localStorage.setItem("language", event.target.value); location.reload(); });
+    byId("room-power").addEventListener("change", (event) => send(t("Suction in this room"), "room", { ids: [selected[0]], power: event.target.value }));
     for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { location.hash = button.dataset.view; });
     addEventListener("hashchange", open);
     byId("back").firstElementChild.addEventListener("click", () => { location.hash = "more"; });
@@ -651,15 +834,15 @@
     }
     byId("rotate").addEventListener("click", rotate);
     byId("turn").addEventListener("click", () => { location.hash = "map"; rotate(); });
-    byId("keep").addEventListener("click", () => send("Save map", "savemap"));
-    byId("rebuild").addEventListener("click", () => confirm("Delete the robot's map?\n\nIt makes a new one during the next cleaning. Room names, divided rooms and no-go zones are gone then, so the robot may also drive where it must not.\n\nThis page saves the map first, but putting it back has not been tried yet. Also save it in the vendor's app.") && send("Rebuild map", "rebuild"));
-    byId("load").addEventListener("click", () => send("Quiet hours", "timers"));
-    byId("quiet-save").addEventListener("click", () => send("Quiet hours", "quiet", { on: byId("quiet-on").checked, start: byId("quiet-start").value, end: byId("quiet-end").value }));
+    byId("keep").addEventListener("click", () => send(t("Save map"), "savemap"));
+    byId("rebuild").addEventListener("click", () => confirm(t("Delete the robot's map?\n\nIt makes a new one during the next cleaning. Room names, divided rooms and no-go zones are gone then, so the robot may also drive where it must not.\n\nThis page saves the map first, but putting it back has not been tried yet. Also save it in the vendor's app.")) && send(t("Rebuild map"), "rebuild"));
+    byId("load").addEventListener("click", () => send(t("Quiet hours"), "timers"));
+    byId("quiet-save").addEventListener("click", () => send(t("Quiet hours"), "quiet", { on: byId("quiet-on").checked, start: byId("quiet-start").value, end: byId("quiet-end").value }));
     byId("save").addEventListener("click", async () => {
       if (tab === "split") {
         const [x1, y1, x2, y2] = marked[0], middle = [(x1 + x2) / 2, (y1 + y2) / 2], room = rooms.find((room) => inside(room.points.map(place), middle));
-        if (room) await send("Divide room", "split", { ids: [room.id], line: robotSide(marked[0]) });
-        else byId("result").textContent = "The line is not in a room.";
+        if (room) await send(t("Divide room"), "split", { ids: [room.id], line: robotSide(marked[0]) });
+        else byId("result").textContent = t("The line is not in a room.");
         marked = [];
         return showSelection();
       }
@@ -683,15 +866,43 @@
       return [Math.round(Math.min(Math.max(x, box.x), box.x + box.width)), Math.round(Math.min(Math.max(y, box.y), box.y + box.height))];
     }
 
+    const frame = byId("frame");
+    const middle = () => { const [a, b = a] = [...fingers.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
+    frame.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary) { fingers.clear(); dragged = 0; }
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+    });
+    frame.addEventListener("pointermove", (event) => {
+      if (!fingers.has(event.pointerId)) return;
+      const [x, y, width] = middle();
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+      const [toX, toY, toWidth] = middle();
+      dragged += Math.hypot(toX - x, toY - y) + Math.abs(toWidth - width);
+      // One finger moves the enlarged map, unless it draws.
+      if (fingers.size === 2) enlarge(scale * toWidth / (width || 1), x, y, toX, toY);
+      else if (scale > 1 && !byId("map").classList.contains("drawing")) frame.scrollBy(x - toX, y - toY);
+    });
+    for (const end of ["pointerup", "pointercancel"]) addEventListener(end, (event) => fingers.delete(event.pointerId));
+    // Moving the map must not choose the room below the finger.
+    frame.addEventListener("click", (event) => { if (dragged > 10) event.stopPropagation(); }, true);
+    frame.addEventListener("wheel", (event) => {
+      if (scale === 1 && event.deltaY > 0) return;
+      event.preventDefault();
+      enlarge(scale * Math.exp(-event.deltaY * (event.deltaMode ? .05 : .002)), event.clientX, event.clientY);
+    }, { passive: false });
+    // Or the browser would take two fingers for scrolling, and iOS for enlarging the page.
+    frame.addEventListener("touchstart", (event) => { if (event.touches.length > 1) event.preventDefault(); }, { passive: false });
+    for (const name of ["gesturestart", "gesturechange"]) addEventListener(name, (event) => event.preventDefault(), { passive: false });
+    addEventListener("resize", fit);
+
     byId("map").addEventListener("pointerdown", (event) => {
       if (!byId("map").classList.contains("drawing")) return;
-      // A second finger moves the enlarged map instead.
+      // Two fingers enlarge the map instead.
       if (!event.isPrimary) { corner = current = null; showSelection(); return; }
       byId("map").setPointerCapture(event.pointerId);
       corner = pointed(event);
     });
     byId("map").addEventListener("pointermove", (event) => {
-      if (!corner && event.isPrimary && event.buttons && byId("map").classList.contains("drawing")) byId("frame").scrollBy(-event.movementX, -event.movementY);
       if (!corner || !event.isPrimary) return;
       current = [...corner, ...pointed(event)];
       showSelection();
@@ -706,10 +917,10 @@
       if (end === "pointerup" && !big && !current && tab === "zone" && Math.hypot(x2 - x1, y2 - y1) < 100) marked.push([at[0] - 750, at[1] - 750, at[0] + 750, at[1] + 750]);
       showSelection();
       const hit = end === "pointerup" && !big && ["forbid", "wall"].includes(tab) && blocked.find((area) => near(area, at));
-      if (hit && confirm(hit.wall ? "Remove this wall?" : "Remove this no-go zone?")) send("Remove", "forbid", { remove: hit.id });
+      if (hit && confirm(t(hit.wall ? "Remove this wall?" : "Remove this no-go zone?"))) send(t("Remove"), "forbid", { remove: hit.id });
     });
     byId("start").addEventListener("click", () => {
-      if (tab === "zone" && !marked.length) byId("result").textContent = "Draw a zone on the map first, at least 30 cm wide.";
+      if (tab === "zone" && !marked.length) byId("result").textContent = t("Draw a zone on the map first, at least 30 cm wide.");
       else if (tab === "zone") send(byId("start").textContent.trim(), "zone", { zones: marked.map(robotSide), passes });
       else send(byId("start").textContent.trim(), selected.length ? "rooms" : "start", selected.length ? { ids: selected, passes } : { passes });
     });
@@ -719,14 +930,14 @@
       day.setAttribute("aria-pressed", false);
       byId("days").append(day);
     });
-    byId("plan").addEventListener("click", () => send("Schedule", "schedule", {
+    byId("plan").addEventListener("click", () => send(t("Schedule"), "schedule", {
       time: byId("time").value, days: [...byId("days").children].flatMap((day, i) => day.getAttribute("aria-pressed") === "true" ? [i] : []), ids: planned.length ? planned : null, passes: byId("plan-twice").checked ? 2 : 1,
     }));
     for (const box of document.querySelectorAll("[data-switch]")) box.addEventListener("change", () => {
       changedSwitch = Date.now();
       send(box.labels[0].textContent, "switch", { name: box.dataset.switch, on: box.checked });
     });
-    byId("restart").addEventListener("click", () => confirm("Restart the robot? It is away for about a minute.") && send("Restart", "restart"));
+    byId("restart").addEventListener("click", () => confirm(t("Restart the robot? It is away for about a minute.")) && send(t("Restart"), "restart"));
 
     open();
     refresh();

@@ -14,6 +14,7 @@ configMapGenerator:
     files:
       - files/page.html
       - files/robot.py
+      - files/texts.js
     options:
       # The apps Argo CD's Role names the ConfigMap.
       disableNameSuffixHash: true
