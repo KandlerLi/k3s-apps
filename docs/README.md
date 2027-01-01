@@ -207,6 +207,19 @@ in `k3s-bootstrap`'s `argocd.tf`.
   robot must be on its dock, and the current map is saved first. The robot downloads a
   saved map under the cloud's own name; the proxy answers that one random path for five
   minutes and nothing else there.
+  Remote control (ADR 0043) opens on the push channel (`21026`); the robot then names a UDP
+  port and takes the speed there five times a second. It is the one thing for which the
+  proxy may reach into the LAN, and only to the robot's fixed address. The proxy stops the
+  robot 1.5 seconds after the page's last word and leaves the mode after a minute without
+  driving. The pad stays locked until two tests on the page have passed: opening the mode
+  without moving, and a short drive after which the robot must stop although no packet
+  comes. Their results are in `state.json`; the log shows the port.
+  Voice packages: when the vendor app installs one, the proxy keeps the file (the last four,
+  up to 16 MB each) and can install it again like a saved map (`21027`). Their format is
+  unknown; the log shows the first bytes.
+  The page's texts are in English, with German, French and Spanish in `files/texts.js`.
+  `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
+  session. The ConfigMap is at 230 of the 262 KB that `kubectl apply` can take.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
   Schedules, past cleanings and messages are on the small volume, which is not backed up.

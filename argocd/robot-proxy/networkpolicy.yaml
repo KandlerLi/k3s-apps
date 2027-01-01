@@ -1,4 +1,4 @@
-# In: only Traefik. Out: public DNS and HTTPS to the internet (the vendor cloud), never the LAN or the rest of the cluster.
+# In: only Traefik. Out: public DNS and HTTPS to the internet (the vendor cloud), and UDP to the robot alone for remote control (ADR 0043). Never the rest of the LAN or the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -26,6 +26,12 @@ spec:
         - 10.0.0.0/8
         - 172.16.0.0/12
         - 192.168.0.0/16
+  # The robot picks the port, so all of them until it is known.
+  - ports:
+    - protocol: UDP
+    to:
+    - ipBlock:
+        cidr: 192.168.178.24/32
   ingress:
   - from:
     - podSelector:

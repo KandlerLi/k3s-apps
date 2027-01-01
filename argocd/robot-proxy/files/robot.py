@@ -5,12 +5,15 @@ import base64
 import datetime
 import ipaddress
 import hashlib
+import io
 import json
 import math
 import os
 import re
 import secrets
+import socket
 import time
+import urllib.request
 import uuid
 import zlib
 import zoneinfo
@@ -51,8 +54,18 @@ PARTS, RESET, ZONES, MESSAGE, TOTALS = "21015", "21016", "21003", "20003", "2100
 PARTS_SECONDS = 600
 # The robot's own timers and its quiet hours, one list.
 TIMERS, SAVE_TIMERS = "21002", "21001"
-# Puts a saved map back, which the robot downloads from us under the cloud's name.
-CHANGE_MAP, MAP_PATH, MAPS_KEPT, MAP_SECONDS = "21025", "/robot-map/", 5, 300
+# A saved map or voice package, which the robot downloads from us under the cloud's name.
+CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 5, 300
+# Voice packages that the vendor app once installed: how many are kept, and up to how many bytes each.
+VOICE, VOICES_KEPT, VOICE_MAX = "21027", 4, 16 << 20
+# Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
+REMOTE, ROBOT = "21026", "192.168.178.24"
+# Meters per second forward and back, and turning in radians per second.
+SPEEDS = 0.2, 0.15, 1.0
+# Seconds between packets, without a word from the page until it stops, and without driving until it leaves the mode.
+DRIVE_STEP, DRIVE_TIMEOUT, DRIVE_IDLE = 0.2, 1.5, 60
+# The stop test: millimeters it must drive, and may still drive in the seconds without packets (250 if it never stops).
+BRAKE_MOVED, BRAKE_MAX, BRAKE_SECONDS = 30, 150, 2.5
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
 # The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
 SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
@@ -70,7 +83,13 @@ APP_STATE = "21006"
 # The cloud's sequence numbers: 2^21 per millisecond since this many milliseconds before 1970 (measured, ADR 0043).
 SEQUENCE_OFFSET = 1360272991728
 MAX_FRAME = 1 << 20
-CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# Public, because iOS may load an app icon without the session, and this page is behind a login.
+ICON = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/icon.png"
+MANIFEST = {
+    "name": "Kehoo", "short_name": "Kehoo", "start_url": "/", "display": "standalone", "background_color": "#5f4b8b", "theme_color": "#5f4b8b",
+    "icons": [{"src": ICON, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+}
+CSP = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self'; connect-src 'self'; manifest-src 'self'; img-src data: {ICON}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
 def say(text):
@@ -273,6 +292,52 @@ def shape(value, name=""):
     return "<number>"
 
 
+class Remote:
+    """The robot's own UDP channel for driving. It has no login, so nothing is taken from it but the position."""
+
+    def __init__(self, port, address=ROBOT):
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.setblocking(False)
+        # Connected: takes replies from this address only.
+        self.socket.connect((address, port))
+        self.speed, self.order, self.packets, self.replies, self.position = (0.0, 0.0), 0, 0, 0, None
+        self.told = self.driven = self.heard = time.time()
+
+    def packet(self, data):
+        self.packets += 1
+        try:
+            self.socket.send(json.dumps({"infoType": 21020, "data": data, "packId": self.packets}).encode())
+        except OSError:
+            # The next one may get through, and too long a silence ends it.
+            pass
+
+    def step(self):
+        """One packet with the speed, then the newest reply."""
+        if time.time() - self.told > DRIVE_TIMEOUT:
+            self.speed = (0.0, 0.0)
+        self.packet({"ctrlCode": 3013, "ctrlParams": {"speedV": self.speed[0], "speedW": self.speed[1]}})
+        while True:
+            try:
+                reply = json.loads(self.socket.recv(4096))
+            except ValueError:
+                continue
+            except OSError:
+                return
+            self.replies, self.heard = self.replies + 1, time.time()
+            x, y = (reply.get("x"), reply.get("y")) if isinstance(reply, dict) else (None, None)
+            if all(type(n) in (int, float) and abs(n) < 1e6 for n in (x, y)):
+                self.position = [round(x), round(y)]
+
+    def leave(self):
+        """Without this the robot stays in the mode and ignores other commands."""
+        if self.socket.fileno() == -1:
+            return
+        self.packet({"ctrlCode": 3013, "ctrlParams": {"speedV": 0.0, "speedW": 0.0}})
+        for _ in range(3):
+            self.packet({"ctrlCode": 4000})
+        self.socket.close()
+
+
 class Robot:
     def __init__(self, state=STATE):
         self.path, self.key, self.servers, self.sn = state, None, [], None
@@ -311,13 +376,17 @@ class Robot:
             pass
         except (OSError, ValueError) as e:
             say(f"saved maps unreadable: {type(e).__name__}")
-        # Kept on the volume: names for rooms, schedules, past cleanings, the robot's messages.
-        self.names, self.schedules, self.history, self.messages = {}, [], [], []
+        # Remote control: what it was opened for, the secret of the page that drives, when, the channel and its task. And the last result.
+        self.driving, self.drive_result = None, None
+        # The voice package that the robot speaks, as far as it said so.
+        self.voice = None
+        # Kept on the volume: which remote control tests passed, voice packages, names for rooms, schedules, past cleanings, the robot's messages.
+        self.names, self.schedules, self.history, self.messages, self.voices, self.checks = {}, [], [], [], [], {}
         try:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
-            for name in ("names", "schedules", "history", "messages"):
+            for name in ("names", "schedules", "history", "messages", "voices", "checks"):
                 setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
@@ -327,7 +396,7 @@ class Robot:
 
     def save(self):
         try:
-            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages")})
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "checks")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
 
@@ -380,19 +449,210 @@ class Robot:
         if self.full:
             self.save_map(chosen["id"])
         content = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
-        self.offer = MAP_PATH + secrets.token_urlsafe(24), content, time.time()
         return CHANGE_MAP, {
             "cmd": "changeMap",
             "cleanId": clean_id,
-            "downUrl": f"https://q.smart.360.cn{self.offer[0]}",
+            "downUrl": self.offer_file(content),
             "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
         }
 
+    def offer_file(self, content):
+        self.offer = FILE_PATH + secrets.token_urlsafe(24), content, time.time()
+        return f"https://q.smart.360.cn{self.offer[0]}"
+
+    def voice_path(self, md5):
+        return os.path.join(os.path.dirname(self.path), f"voice-{md5}")
+
+    def learn_voice(self, data):
+        """The vendor app installs a voice package: remembers it. Returns it if its file is still missing."""
+        md5, size, url = str(data.get("md5sum")).lower(), data.get("size"), data.get("downUrl")
+        if not re.fullmatch("[0-9a-f]{32}", md5) or not isinstance(url, str) or not url.startswith("https://") or type(size) is not int or not 0 < size <= VOICE_MAX:
+            say("voice package: not one that can be kept")
+            return None
+        entry = {"md5": md5, "size": size, "url": url, "id": str(data.get("id")), "lang": str(data.get("lang")), "at": int(time.time())}
+        return None if os.path.exists(self.voice_path(md5)) and any(v["md5"] == md5 for v in self.voices) else entry
+
+    def fetch_voice(self, entry):
+        """Keeps the file itself, since the vendor's address may stop working."""
+        try:
+            with urllib.request.urlopen(entry["url"], timeout=30) as answer:
+                content = answer.read(VOICE_MAX + 1)
+        except (OSError, ValueError) as e:
+            say(f"voice package: not downloaded, {type(e).__name__}")
+            return
+        if hashlib.md5(content, usedforsecurity=False).hexdigest() != entry["md5"]:
+            say("voice package: not what was announced")
+            return
+        try:
+            with open(self.voice_path(entry["md5"]), "wb") as f:
+                f.write(content)
+        except OSError as e:
+            say(f"voice package: not saved, {type(e).__name__}")
+            return
+        voices = [v for v in self.voices if v["md5"] != entry["md5"]] + [entry]
+        for old in voices[:-VOICES_KEPT]:
+            self.forget_voice(old)
+        self.voices = voices[-VOICES_KEPT:]
+        # The first bytes show the format, which is documented nowhere.
+        say(f"voice package: kept, {len(content)} bytes, begins with {content[:8].hex()}")
+        self.keep()
+
+    def forget_voice(self, entry):
+        try:
+            os.remove(self.voice_path(entry["md5"]))
+        except OSError:
+            pass
+
+    def known_voice(self, choice):
+        found = next((v for v in self.voices if v["md5"] == choice.get("md5")), None)
+        if not found:
+            raise ValueError("unknown voice package")
+        return found
+
+    def use_voice(self, choice):
+        entry = self.known_voice(choice)
+        if self.mode not in DOCKED:
+            raise ValueError("only while the robot is on its dock")
+        try:
+            with open(self.voice_path(entry["md5"]), "rb") as f:
+                content = f.read()
+        except OSError:
+            raise ValueError("the file is missing") from None
+        return VOICE, {"cmd": "downloadAndApply", "id": entry["id"], "downUrl": self.offer_file(content), "md5sum": entry["md5"], "size": entry["size"], "lang": entry["lang"]}
+
+    def remote(self, choice):
+        """Opens remote control for a test or for driving, or leaves it. Returns what the page needs."""
+        what = choice.get("what")
+        if what == "leave":
+            self.end_remote()
+            return {}
+        if what not in ("connection", "brake", "drive"):
+            raise ValueError("unknown request")
+        self.expire_remote()
+        if self.driving:
+            raise ValueError("remote control is already open")
+        if what != "connection" and "connection" not in self.checks or what == "drive" and "brake" not in self.checks:
+            raise ValueError("the tests come first")
+        if what == "brake" and self.mode != "pause" or what == "connection" and self.mode not in (*DOCKED, "pause"):
+            raise ValueError("pause the robot on free floor first" if what == "brake" else "only on the dock or while it is paused")
+        if not self.send("remote", REMOTE, ""):
+            raise ValueError("the robot can't be reached")
+        self.driving = {"what": what, "token": secrets.token_hex(16), "at": time.time(), "link": None, "task": None}
+        self.drive_result = None
+        return {"token": self.driving["token"]}
+
+    def expire_remote(self):
+        if self.driving and not self.driving["link"] and time.time() - self.driving["at"] > 8:
+            self.driving, self.drive_result = None, {"text": "the robot did not open remote control"}
+
+    def end_remote(self):
+        driving, self.driving = self.driving, None
+        if driving and driving["link"]:
+            driving["link"].leave()
+
+    def learn_remote(self, data):
+        """Where the robot takes driving commands. Only its own address counts, whatever it says."""
+        port = data.get("port")
+        port = int(port) if isinstance(port, str) and port.isdecimal() else port
+        if str(data.get("protocol")).lower() != "udp" or data.get("ip") != ROBOT or type(port) is not int or not 0 < port < 65536:
+            say(f"remote control: refused, {json.dumps(shape(data))[:300]}")
+            self.end_remote()
+            self.drive_result = {"text": "the robot named no usable address"}
+            return
+        say(f"remote control: UDP port {port}")
+        self.expire_remote()
+        if self.driving and self.driving["link"]:
+            return
+        link = Remote(port)
+        if not self.driving:
+            # Too late: nobody waits for it, and the robot must not stay in the mode.
+            link.leave()
+            return
+        self.driving["link"] = link
+        self.driving["task"] = asyncio.get_running_loop().create_task(self.keep_driving(self.driving, port))
+
+    async def keep_driving(self, driving, port):
+        link, what = driving["link"], driving["what"]
+
+        async def steps(count):
+            for _ in range(count):
+                if self.driving is not driving:
+                    raise asyncio.CancelledError
+                link.step()
+                if link.position:
+                    self.status["pos"] = link.position
+                await asyncio.sleep(DRIVE_STEP)
+
+        try:
+            if what == "connection":
+                await steps(10)
+                if link.replies:
+                    self.checks["connection"] = port
+                result = {"text": "connected" if link.replies else "the robot does not answer", "port": port}
+            elif what == "brake":
+                await steps(5)
+                start = link.position
+                link.speed, link.told = (0.1, 0.0), time.time()
+                await steps(5)
+                moving = link.position
+                # No packet at all now: this is what the robot would see if everything failed.
+                await asyncio.sleep(BRAKE_SECONDS)
+                link.speed = (0.0, 0.0)
+                await steps(5)
+                if not (start and moving and link.position):
+                    result = {"text": "the robot reported no position"}
+                else:
+                    moved, after = math.dist(start, moving), math.dist(moving, link.position)
+                    good = moved >= BRAKE_MOVED and after <= BRAKE_MAX
+                    text = "it stops by itself" if good else "it hardly moved" if moved < BRAKE_MOVED else "it kept driving"
+                    result = {"text": text, "moved": round(moved / 10), "after": round(after / 10)}
+                    self.checks.pop("brake", None)
+                    if good:
+                        self.checks["brake"] = True
+            else:
+                if self.mode in DOCKED:
+                    self.transmit(COMMANDS["dock"][0], {"cmd": "stop"})
+                elif self.mode in MOVING:
+                    self.transmit(*COMMANDS["pause"])
+                result = None
+                while result is None:
+                    await steps(1)
+                    if time.time() - link.driven > DRIVE_IDLE:
+                        result = {"text": "left after a minute without driving"}
+                    elif time.time() - link.heard > 10:
+                        result = {"text": "the robot does not answer"}
+            say(f"remote control: {what}: {json.dumps(result)}")
+            self.drive_result = result
+            self.save()
+        except Exception as e:
+            say(f"remote control: {type(e).__name__}")
+        finally:
+            link.leave()
+            if self.driving is driving:
+                self.driving = None
+
+    def drive(self, choice):
+        """The pad: x to the right and y forward, from -1 to 1."""
+        x, y, order = choice.get("x"), choice.get("y"), choice.get("order")
+        if any(type(n) not in (int, float) or not -1 <= n <= 1 for n in (x, y)) or type(order) is not int:
+            raise ValueError("no direction")
+        driving = self.driving
+        if not driving or driving["what"] != "drive" or not secrets.compare_digest(str(choice.get("token")).encode(), driving["token"].encode()):
+            raise ValueError("remote control is closed")
+        link = driving["link"]
+        # Requests can overtake each other: a late one must not undo a stop.
+        if link and order > link.order:
+            link.order, link.told = order, time.time()
+            link.speed = y * SPEEDS[0 if y > 0 else 1], -x * SPEEDS[2]
+            if x or y:
+                link.driven = link.told
+        return {}
+
     def offered(self, path):
-        """The map that the robot was told to download, for a few minutes."""
+        """The file that the robot was told to download, for a few minutes."""
         path = path.partition("?")[0]
-        if self.offer and secrets.compare_digest(path.encode(), self.offer[0].encode()) and time.time() - self.offer[2] < MAP_SECONDS:
-            say("saved map: downloaded")
+        if self.offer and secrets.compare_digest(path.encode(), self.offer[0].encode()) and time.time() - self.offer[2] < FILE_SECONDS:
+            say("file: downloaded by the robot")
             return self.offer[1]
         return None
 
@@ -405,6 +665,7 @@ class Robot:
         self.clock = asyncio.get_running_loop().create_task(self.watch_the_clock())
 
     def done(self):
+        self.end_remote()
         if self.clock:
             self.clock.cancel()
 
@@ -424,7 +685,7 @@ class Robot:
             late = now.hour * 60 + now.minute - hour * 60 - minute
             if now.weekday() not in entry["days"] or entry["last"] == today or not 0 <= late < LATE:
                 continue
-            if self.mode in (*MOVING, "pause"):
+            if self.mode in (*MOVING, "pause") or self.driving:
                 say("schedule: left out, the robot is busy")
             else:
                 if time.time() - self.refreshed > 60:
@@ -451,7 +712,7 @@ class Robot:
         from mitmproxy import http
 
         if flow.client_conn.sockname[1] != PAGE_PORT:
-            if flow.request.path.startswith(MAP_PATH):
+            if flow.request.path.startswith(FILE_PATH):
                 content = self.offered(flow.request.path)
                 flow.response = http.Response.make(404 if content is None else 200, content or b"", {"Content-Type": "application/json"})
             return
@@ -462,8 +723,11 @@ class Robot:
 
     def page(self, method, path, site, text=""):
         if (method, path) == ("GET", "/"):
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")) as f:
-                return 200, "text/html; charset=utf-8", f.read()
+            return 200, "text/html; charset=utf-8", self.file("page.html")
+        if (method, path) == ("GET", "/texts.js"):
+            return 200, "text/javascript; charset=utf-8", self.file("texts.js")
+        if (method, path) == ("GET", "/manifest.webmanifest"):
+            return 200, "application/manifest+json", json.dumps(MANIFEST)
         if (method, path) == ("GET", "/state"):
             self.refresh()
             return 200, "application/json", json.dumps(self.state())
@@ -476,14 +740,16 @@ class Robot:
         if (method, path) == ("GET", "/details"):
             return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        own = ("schedule", "unschedule", "savemap", "dropmap")
-        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild"):
+        own = ("schedule", "unschedule", "savemap", "dropmap", "dropvoice")
+        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild", "voice", "askvoice", "remote", "drive"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
             return 403, "text/plain", "only from the control page"
         try:
             choice = json.loads(text or "{}")
+            if name in ("remote", "drive"):
+                return 200, "application/json", json.dumps(getattr(self, name)(choice))
             if name in own:
                 self.remember(name, choice)
                 return 200, "text/plain", "saved"
@@ -492,7 +758,12 @@ class Robot:
             return 400, "text/plain", str(e)
         return (200, "text/plain", "sent") if self.send(name, info, data) else (503, "text/plain", "not sent")
 
+    def file(self, name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+            return f.read()
+
     def state(self):
+        self.expire_remote()
         number = lambda name: self.status[name] if type(self.status.get(name)) is int else None  # noqa: E731
         errors = self.status.get("errorState")
         return {
@@ -514,6 +785,12 @@ class Robot:
             "details": self.details_version,
             "undo": {ROOMS: "rooms", ZONES: "no-go zones"}[self.before[0]] if self.before and self.before[1] == (self.map or {}).get("mapId") else None,
             "switches": {name: bool(self.status[key]) for name, (key, _) in SWITCHES.items() if type(self.status.get(key)) is int},
+            "remote": {
+                "open": self.driving and self.driving["what"],
+                "ready": bool(self.driving and self.driving["link"]),
+                "checks": sorted(self.checks),
+                "result": self.drive_result,
+            },
             "totals": [number("allArea"), number("allTime"), number("counts")],
         }
 
@@ -523,6 +800,8 @@ class Robot:
             "quiet": self.quiet_hours(),
             "history": self.history[::-1],
             "messages": self.messages[::-1],
+            "voices": [{"md5": v["md5"], "lang": v["lang"], "at": v["at"]} for v in self.voices[::-1]],
+            "voice": self.voice,
             "maps": [
                 {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
                 for m in self.maps[::-1]
@@ -534,6 +813,11 @@ class Robot:
         """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
         if name == "savemap":
             return self.save_map()
+        if name == "dropvoice":
+            drop = self.known_voice(choice)
+            self.forget_voice(drop)
+            self.voices = [v for v in self.voices if v is not drop]
+            return self.keep()
         if name == "dropmap":
             drop = self.saved_map(choice)
             return self.write_maps([m for m in self.maps if m is not drop])
@@ -620,6 +904,10 @@ class Robot:
             return self.new_map(name, choice)
         if name == "timers":
             return TIMERS, {}
+        if name == "voice":
+            return self.use_voice(choice)
+        if name == "askvoice":
+            return VOICE, {"cmd": "getVoicePackageInfo"}
         if name == "quiet":
             return SAVE_TIMERS, self.new_quiet_hours(choice)
         passes = choice.get("passes", 1)
@@ -817,7 +1105,7 @@ class Robot:
     def refresh(self):
         """Asks the robot for news, while a page is open or it is on its way."""
         now = time.time()
-        if self.missing() or self.outgoing:
+        if self.missing() or self.outgoing or self.driving:
             return
         if now - self.refreshed >= REFRESH_SECONDS:
             self.refreshed = now
@@ -846,6 +1134,12 @@ class Robot:
                 self.parts, self.details_version = parts, self.details_version + 1
         elif info == TIMERS and isinstance(data.get("value"), list):
             self.timers, self.details_version = (data, time.time()), self.details_version + 1
+        elif info == REMOTE and "port" in data:
+            self.learn_remote(data)
+        elif info == VOICE and data:
+            say(f"voice package: the robot says {json.dumps(shape(data))[:600]}")
+            if isinstance(data.get("lang"), str):
+                self.voice, self.details_version = data["lang"][:30], self.details_version + 1
         elif info == TOTALS:
             self.status["counts"] = data.get("counts")
         elif info == MESSAGE:
@@ -1085,6 +1379,9 @@ class Robot:
                 say(f"command: {json.dumps(shape(data))}")
             if data.get("infoType") == APP_STATE:
                 self.set_mode(inner(data).get("mode"), False)
+            if str(data.get("infoType")) == VOICE and "downUrl" in inner(data) and (entry := self.learn_voice(inner(data))):
+                # In a thread: the download must not hold up the relay.
+                asyncio.get_running_loop().run_in_executor(None, self.fetch_voice, entry)
             if data.get("infoType") == ROOMS:
                 # The app started its own room cleaning, so its rooms count.
                 self.rooms = None
@@ -1102,6 +1399,9 @@ class Robot:
         if self.missing() or self.outgoing:
             say(f"own command: {name} not sent, {'missing: ' + ', '.join(self.missing()) if self.missing() else 'another one is waiting'}")
             return False
+        if self.driving:
+            # In this mode the robot would ignore it.
+            self.end_remote()
         say(f"own command: {name}")
         self.asked, self.refused = info, None
         self.asked_parts = {part["infoType"] for part in data["cmds"]} if info == BATCH else set()
@@ -1291,7 +1591,7 @@ def demo():
 
         # The robot's own word on its state beats the app's.
         def state():
-            return json.loads(robot.page("GET", "/state", None)[2])
+            return {k: v for k, v in json.loads(robot.page("GET", "/state", None)[2]).items() if k != "remote"}
 
         # It asks the robot for news, never for the trail, but not at every refresh of the page, and not in the log.
         def asked():
@@ -1442,8 +1742,8 @@ def demo():
         url = change["downUrl"].removeprefix("https://q.smart.360.cn")
         assert info == "21025" and [m["data"]["mapId"] for m in robot.maps] == [2, 4, 5, 6, 7]
         assert hashlib.md5(robot.offered(url)).hexdigest() == change["md5"] and json.loads(robot.offered(url))["mapId"] == 2
-        assert robot.offered("/robot-map/x") is None
-        robot.offer = (*robot.offer[:2], time.time() - MAP_SECONDS)
+        assert robot.offered("/robot-file/x") is None
+        robot.offer = (*robot.offer[:2], time.time() - FILE_SECONDS)
         assert robot.offered(url) is None
         assert press("dropmap", id=oldest) == 200 and press("dropmap", id=oldest) == press("usemap", id=oldest) == 400
         robot.mode = "pause"
@@ -1455,6 +1755,24 @@ def demo():
         assert press("rebuild") == 400
         robot.path = path
         robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version = before
+
+        # Voice packages: what the vendor app installs is kept and can be installed again.
+        package = b"invented voice"
+        entry = {"cmd": "downloadAndApply", "id": "7", "downUrl": "https://example.com/v", "md5sum": hashlib.md5(package).hexdigest(), "size": len(package), "lang": "de"}
+        assert robot.learn_voice({**entry, "downUrl": "http://example.com/v"}) is None and robot.learn_voice({**entry, "md5sum": "../x"}) is None
+        opened, urllib.request.urlopen = urllib.request.urlopen, lambda url, timeout: io.BytesIO(package)
+        robot.fetch_voice({**robot.learn_voice(entry), "md5": "0" * 32})
+        assert robot.voices == []
+        robot.fetch_voice(robot.learn_voice(entry))
+        urllib.request.urlopen = opened
+        assert robot.learn_voice(entry) is None and [v["lang"] for v in robot.details()["voices"]] == ["de"] and "example.com" not in json.dumps(robot.details())
+        info, speak = robot.command_for("voice", {"md5": entry["md5sum"]})
+        assert info == "21027" and {**speak, "downUrl": entry["downUrl"]} == entry
+        assert robot.offered(speak["downUrl"].removeprefix("https://q.smart.360.cn")) == package
+        assert press("voice", md5="x") == 400 and press("dropvoice", md5=entry["md5sum"]) == 200
+        assert robot.voices == [] and not os.path.exists(robot.voice_path(entry["md5sum"]))
+
+        asyncio.run(remote_demo(robot, press, injected, lines, lambda: relay(True, frame(ACK, b"x"))))
 
         # Quiet hours keep the vendor app's timers.
         timer = {"active": True, "unlock": True, "startTime": 1, "odd": [1]}
@@ -1567,6 +1885,93 @@ def demo():
         assert relay(False, command) == command and "not readable" in lines[-1]
         relay(False, b"junk junk")
         assert not robot.send("dock", *COMMANDS["dock"]) and "missing: connection to the robot" in lines[-1]
+
+
+async def remote_demo(robot, press, injected, lines, settle):
+    """Drives an invented robot on this machine: one that stops without packets, and one that doesn't."""
+    seen, place, speed, brakes, last = [], [0.0, 0.0], [0.0, 0.0], [True], [0.0]
+    loop = asyncio.get_running_loop()
+
+    class Wheels(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, data, sender):
+            message = json.loads(data)["data"]
+            seen.append(message)
+            now = loop.time()
+            # Without packets it stops after half a second, if it has brakes.
+            drove = min(now - last[0], 0.5) if brakes[0] else now - last[0]
+            place[0] += speed[0] * drove * 1000
+            last[0] = now
+            if message["ctrlCode"] == 3013:
+                speed[0], speed[1] = message["ctrlParams"]["speedV"], message["ctrlParams"]["speedW"]
+                self.transport.sendto(json.dumps({"x": place[0], "y": 0}).encode(), sender)
+
+    transport, _ = await loop.create_datagram_endpoint(Wheels, local_addr=("127.0.0.1", 0))
+    port = transport.get_extra_info("sockname")[1]
+    real, globals()["ROBOT"] = ROBOT, "127.0.0.1"
+    Remote.__init__.__defaults__ = ("127.0.0.1",)
+
+    def opens(what, mode, **answer):
+        robot.mode = mode
+        status, _, text = robot.page("POST", "/command/remote", "same-origin", json.dumps({"what": what}))
+        if status == 200:
+            robot.report("/clean/cmd/response", "data=" + json.dumps({"infoType": 21026, "data": {"protocol": "udp", "ip": "127.0.0.1", "port": port, **answer}}))
+        return status, text
+
+    async def done():
+        await robot.driving["task"]
+        return robot.drive_result["text"]
+
+    try:
+        last[0] = loop.time()
+        # The pad stays locked until both tests have passed, in this order.
+        assert opens("drive", "pause")[0] == opens("brake", "pause")[0] == opens("connection", "sweep")[0] == 400
+        assert opens("connection", "charge", ip="192.168.178.1")[0] == 200 and robot.driving is None and not seen
+        assert opens("connection", "charge")[0] == 200 and await done() == "connected"
+        assert all(m["ctrlCode"] == 4000 or m["ctrlParams"] == {"speedV": 0, "speedW": 0} for m in seen)
+        await asyncio.sleep(0.05)
+        assert [m["ctrlCode"] for m in seen[-4:]] == [3013, 4000, 4000, 4000] and robot.driving is None
+        assert opens("brake", "charge")[0] == 400
+        brakes[0] = False
+        assert opens("brake", "pause")[0] == 200 and await done() == "it kept driving" and "brake" not in robot.checks
+        brakes[0] = True
+        assert opens("brake", "pause")[0] == 200 and await done() == "it stops by itself", robot.drive_result
+        assert Robot(robot.path).checks == {"connection": port, "brake": True}
+
+        status, text = opens("drive", "pause")
+        token = json.loads(text)["token"]
+        assert opens("drive", "pause")[0] == 400 and "token" not in json.dumps(robot.state())
+        assert press("drive", token="x", x=0, y=1, order=1) == press("drive", token=token, x=0, y=2, order=1) == 400
+        assert press("drive", token=token, x=0, y=1, order=2) == 200
+        await asyncio.sleep(0.5)
+        assert speed == [0.2, 0]
+        # Released; then one arrives late.
+        assert press("drive", token=token, x=0, y=0, order=4) == press("drive", token=token, x=1, y=-1, order=3) == 200
+        await asyncio.sleep(0.5)
+        assert speed == [0, 0]
+        # The phone is gone.
+        assert press("drive", token=token, x=-1, y=-1, order=5) == 200
+        await asyncio.sleep(0.5)
+        assert speed == [-0.15, 1]
+        await asyncio.sleep(DRIVE_TIMEOUT)
+        assert speed == [0, 0] and robot.driving
+        # Any other command, or the end of the proxy, leaves the mode first.
+        del seen[:]
+        robot.done()
+        await asyncio.sleep(0.3)
+        assert [m["ctrlCode"] for m in seen[-3:]] == [4000] * 3 and robot.driving is None
+        assert press("drive", token=token, x=0, y=1, order=9) == 400
+        # Its answer comes after everybody gave up.
+        del seen[:]
+        robot.learn_remote({"protocol": "udp", "ip": "127.0.0.1", "port": port})
+        await asyncio.sleep(0.05)
+        assert [m["ctrlCode"] for m in seen] == [3013, 4000, 4000, 4000] and robot.driving is None
+    finally:
+        globals()["ROBOT"], Remote.__init__.__defaults__ = real, (real,)
+        transport.close()
+        injected.clear()
 
 
 if __name__ == "__main__":
