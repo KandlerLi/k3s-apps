@@ -656,14 +656,14 @@
 
     // By the names that the vendor gave the packages.
     const voiceLanguages = { ywb: "en", devoiceen: "de", trvoicede: "tr", ruvoiceen: "ru", frvoiceen: "fr", jpvoiceen: "ja", esvoiceen: "es", itvoiceen: "it", chinese: "zh" };
-    const voiceName = (id) => id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
+    const voiceName = (id) => id === "kehoo" ? `Kehoo (${voiceName("devoiceen")})` : id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
 
     const when = (seconds) => new Date(seconds * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 
     async function drawDetails(version) {
       const answer = await get("details");
       if (!answer.ok) return;
-      const { parts, history, messages, schedules, quiet, maps, voices, voice } = await answer.json();
+      const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoice } = await answer.json();
       list("maps", maps.map(({ id, at, rooms }) => {
         const corners = rooms.flat().map(place), xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]), left = Math.min(...xs), top = Math.min(...ys);
         const plan = svg("svg", { class: "plan", "aria-hidden": true, viewBox: corners.length ? `${left} ${top} ${Math.max(...xs) - left} ${Math.max(...ys) - top}` : "0 0 1 1" });
@@ -675,12 +675,18 @@
         text.append(plan, document.createElement("br"), when(at));
         return [text, buttons];
       }), t("None yet."));
-      list("voices", voices.map(({ md5, id, at }) => {
+      const ownUse = button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "ownvoice"));
+      ownUse.disabled = ownVoice === "preparing";
+      const ownText = document.createElement("div"), ownNote = document.createElement("p");
+      ownNote.className = "muted";
+      ownNote.textContent = [t("Like the vendor's, but “Find robot” says: {0}", "„Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[ownVoice]].filter(Boolean).join(" ");
+      ownText.append(voiceName("kehoo"), ownNote);
+      list("voices", [...(ownVoice ? [[ownText, ownUse]] : []), ...voices.map(({ md5, id, at }) => {
         const buttons = document.createElement("div");
         buttons.className = "row";
         buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
         return [`${voiceName(id)}, ${when(at)}`, buttons];
-      }), t("None yet."));
+      })], t("None yet."));
       byId("voice").textContent = voice ? t("The robot speaks: {0}", voiceName(voice)) : "";
       byId("quiet").hidden = !quiet;
       byId("load").hidden = Boolean(quiet);
