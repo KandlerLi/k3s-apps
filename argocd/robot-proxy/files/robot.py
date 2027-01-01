@@ -64,10 +64,11 @@ REMOTE, ROBOT = "21026", "192.168.178.24"
 SPEEDS = 0.2, 0.15, 1.0
 # Seconds between packets, without a word from the page until it stops, and without driving until it leaves the mode.
 DRIVE_STEP, DRIVE_TIMEOUT, DRIVE_IDLE = 0.2, 1.5, 60
-# The stop test: millimeters it must drive, and may still drive in the seconds without packets (250 if it never stops).
-BRAKE_MOVED, BRAKE_MAX, BRAKE_SECONDS = 30, 150, 2.5
-# Packets without an answer before a test gives up: the robot needed three seconds to enter the mode.
-FIRST_REPLY = 50
+# The stop test: millimeters it must drive in one second, and may drive at most in that and the seconds without packets
+# (500 if it never stops).
+BRAKE_MOVED, BRAKE_MAX, BRAKE_SECONDS = 30, 250, 4
+# What the robot calls the mode, and seconds a test waits for one of its reports; they come every two or three.
+REMOTE_MODE, REPORT_SECONDS = "rfctrl", 10
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
 # The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
 SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
@@ -294,45 +295,34 @@ def shape(value, name=""):
     return "<number>"
 
 
-class NoReply(Exception):
+class NoReport(Exception):
     pass
 
 
 class Remote:
-    """The robot's own UDP channel for driving. It has no login, so nothing is taken from it but the position."""
+    """Sends to the robot's own UDP channel for driving. Its replies come from another port, so they end at the
+    homeserver's NAT; where it is shows in its usual reports."""
 
     def __init__(self, port, address=ROBOT):
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.setblocking(False)
-        # Connected: takes replies from this address only.
         self.socket.connect((address, port))
-        self.speed, self.order, self.packets, self.replies, self.position = (0.0, 0.0), 0, 0, 0, None
-        self.told = self.driven = self.heard = time.time()
+        self.speed, self.order, self.packets = (0.0, 0.0), 0, 0
+        self.opened = self.told = self.driven = time.time()
 
     def packet(self, data):
         self.packets += 1
         try:
             self.socket.send(json.dumps({"infoType": 21020, "data": data, "packId": self.packets}).encode())
         except OSError:
-            # The next one may get through, and too long a silence ends it.
+            # The next one may get through. The port is closed until the robot is in the mode.
             pass
 
     def step(self):
-        """One packet with the speed, then the newest reply."""
+        """One packet with the speed."""
         if time.time() - self.told > DRIVE_TIMEOUT:
             self.speed = (0.0, 0.0)
         self.packet({"ctrlCode": 3013, "ctrlParams": {"speedV": self.speed[0], "speedW": self.speed[1]}})
-        while True:
-            try:
-                reply = json.loads(self.socket.recv(4096))
-            except ValueError:
-                continue
-            except OSError:
-                return
-            self.replies, self.heard = self.replies + 1, time.time()
-            x, y = (reply.get("x"), reply.get("y")) if isinstance(reply, dict) else (None, None)
-            if all(type(n) in (int, float) and abs(n) < 1e6 for n in (x, y)):
-                self.position = [round(x), round(y)]
 
     def leave(self):
         """Without this the robot stays in the mode and ignores other commands."""
@@ -585,46 +575,45 @@ class Robot:
                 if self.driving is not driving:
                     raise asyncio.CancelledError
                 link.step()
-                if link.position:
-                    self.status["pos"] = link.position
                 await asyncio.sleep(DRIVE_STEP)
 
-        async def first_reply():
-            for _ in range(FIRST_REPLY):
+        async def reported_position():
+            """From a report that the robot sends from now on, while it is in the mode."""
+            since = time.time()
+            while time.time() - since < REPORT_SECONDS:
                 await steps(1)
-                if link.replies:
-                    return
+                if self.reported and self.reported > since and self.mode == REMOTE_MODE:
+                    if found := points([self.status.get("pos")]):
+                        return found[0]
+            raise NoReport
 
         try:
             if what == "connection":
-                await first_reply()
-                await steps(5)
-                if link.replies:
+                await reported_position()
+                # It obeys these packets only if they arrive.
+                link.leave()
+                since = time.time()
+                while self.mode == REMOTE_MODE and time.time() - since < REPORT_SECONDS:
+                    await asyncio.sleep(DRIVE_STEP)
+                left = self.mode != REMOTE_MODE
+                if left:
                     self.checks["connection"] = port
-                result = {"text": "connected" if link.replies else "the robot does not answer", "port": port}
+                result = {"text": "connected" if left else "the robot does not leave remote control", "port": port}
             elif what == "brake":
-                await first_reply()
-                await steps(5)
-                start = link.position
-                if not start:
-                    raise NoReply
+                start = await reported_position()
                 link.speed, link.told = (0.1, 0.0), time.time()
                 await steps(5)
-                moving = link.position
                 # No packet at all now: this is what the robot would see if everything failed.
                 await asyncio.sleep(BRAKE_SECONDS)
                 link.speed = (0.0, 0.0)
-                await steps(5)
-                if not (start and moving and link.position):
-                    result = {"text": "the robot reported no position"}
-                else:
-                    moved, after = math.dist(start, moving), math.dist(moving, link.position)
-                    good = moved >= BRAKE_MOVED and after <= BRAKE_MAX
-                    text = "it stops by itself" if good else "it hardly moved" if moved < BRAKE_MOVED else "it kept driving"
-                    result = {"text": text, "moved": round(moved / 10), "after": round(after / 10)}
-                    self.checks.pop("brake", None)
-                    if good:
-                        self.checks["brake"] = True
+                # The first report may be from before the stop.
+                await reported_position()
+                moved = math.dist(start, await reported_position())
+                good = BRAKE_MOVED <= moved <= BRAKE_MAX
+                result = {"text": "it stops by itself" if good else "it hardly moved" if moved < BRAKE_MOVED else "it kept driving", "moved": round(moved / 10)}
+                self.checks.pop("brake", None)
+                if good:
+                    self.checks["brake"] = True
             else:
                 if self.mode in DOCKED:
                     self.transmit(COMMANDS["dock"][0], {"cmd": "stop"})
@@ -635,14 +624,13 @@ class Robot:
                     await steps(1)
                     if time.time() - link.driven > DRIVE_IDLE:
                         result = {"text": "left after a minute without driving"}
-                    elif time.time() - link.heard > 10:
-                        result = {"text": "the robot does not answer"}
+                    elif time.time() - link.opened > REPORT_SECONDS and self.mode != REMOTE_MODE:
+                        result = {"text": "the robot left remote control"}
             say(f"remote control: {what}: {json.dumps(result)}")
             self.drive_result = result
             self.save()
-        except NoReply:
-            # Blind, it must not move at all.
-            say("remote control: brake: no position, not moved")
+        except NoReport:
+            say(f"remote control: {what}: no report from the robot")
             self.drive_result = {"text": "the robot reported no position"}
         except Exception as e:
             say(f"remote control: {type(e).__name__}")
@@ -1909,45 +1897,55 @@ def demo():
 
 async def remote_demo(robot, press, injected, lines, settle):
     """Drives an invented robot on this machine: one that stops without packets, and one that doesn't."""
-    seen, place, speed, brakes, last, silent = [], [0.0, 0.0], [0.0, 0.0], [True], [0.0], [15]
+    seen, place, speed, brakes, last, silent, inside = [], [0.0, 0.0], [0.0, 0.0], [True], [0.0], [False], ["charge"]
     loop = asyncio.get_running_loop()
 
     class Wheels(asyncio.DatagramProtocol):
-        def connection_made(self, transport):
-            self.transport = transport
-
         def datagram_received(self, data, sender):
             message = json.loads(data)["data"]
             seen.append(message)
-            now = loop.time()
-            # Without packets it stops after half a second, if it has brakes.
-            drove = min(now - last[0], 0.5) if brakes[0] else now - last[0]
-            place[0] += speed[0] * drove * 1000
-            last[0] = now
-            if silent[0]:
-                silent[0] -= 1
+            drive()
+            if message["ctrlCode"] == 4000:
+                inside[0] = "pause"
             elif message["ctrlCode"] == 3013:
-                speed[0], speed[1] = message["ctrlParams"]["speedV"], message["ctrlParams"]["speedW"]
-                self.transport.sendto(json.dumps({"x": place[0], "y": 0}).encode(), sender)
+                speed[0], speed[1], last[0] = message["ctrlParams"]["speedV"], message["ctrlParams"]["speedW"], loop.time()
 
+    def drive():
+        # Without packets it stops after half a second, if it has brakes.
+        if brakes[0] and loop.time() - last[0] > 0.5:
+            speed[0] = 0.0
+        place[0] += speed[0] * 1000 * (loop.time() - moved[0])
+        moved[0] = loop.time()
+
+    async def reports():
+        while True:
+            await asyncio.sleep(0.1)
+            drive()
+            if not silent[0]:
+                robot.learn({"infoType": 20001, "data": {"mode": inside[0], "pos": [round(n) for n in place]}})
+
+    moved = [loop.time()]
     transport, _ = await loop.create_datagram_endpoint(Wheels, local_addr=("127.0.0.1", 0))
     port = transport.get_extra_info("sockname")[1]
     real, globals()["ROBOT"] = ROBOT, "127.0.0.1"
     Remote.__init__.__defaults__ = ("127.0.0.1",)
 
     def opens(what, mode, **answer):
-        robot.mode = mode
+        robot.mode = inside[0] = mode
         status, _, text = robot.page("POST", "/command/remote", "same-origin", json.dumps({"what": what}))
         if status == 200:
+            inside[0] = REMOTE_MODE
             robot.report("/clean/cmd/response", "data=" + json.dumps({"infoType": 21026, "data": {"protocol": "udp", "ip": "127.0.0.1", "port": port, **answer}}))
         return status, text
 
     async def done():
         await robot.driving["task"]
+        # The last packets are still on their way.
+        await asyncio.sleep(0.05)
         return robot.drive_result["text"]
 
+    reporting = loop.create_task(reports())
     try:
-        last[0] = loop.time()
         # The pad stays locked until both tests have passed, in this order.
         assert opens("drive", "pause")[0] == opens("brake", "pause")[0] == opens("connection", "sweep")[0] == 400
         assert opens("connection", "charge", ip="192.168.178.1")[0] == 200 and robot.driving is None and not seen
@@ -1956,13 +1954,13 @@ async def remote_demo(robot, press, injected, lines, settle):
         await asyncio.sleep(0.05)
         assert [m["ctrlCode"] for m in seen[-4:]] == [3013, 4000, 4000, 4000] and robot.driving is None
         assert opens("brake", "charge")[0] == 400
-        # It never answers: then it gets no speed at all.
-        silent[0], globals()["FIRST_REPLY"] = 1000, 3
+        # No report: then it gets no speed at all.
+        silent[0], globals()["REPORT_SECONDS"] = True, 1
         del seen[:]
         assert opens("brake", "pause")[0] == 200 and await done() == "the robot reported no position"
         assert all(m["ctrlCode"] == 4000 or m["ctrlParams"] == {"speedV": 0, "speedW": 0} for m in seen)
-        silent[0], globals()["FIRST_REPLY"], brakes[0] = 0, 50, False
-        assert opens("brake", "pause")[0] == 200 and await done() == "it kept driving" and "brake" not in robot.checks
+        silent[0], globals()["REPORT_SECONDS"], brakes[0] = False, 10, False
+        assert opens("brake", "pause")[0] == 200 and await done() == "it kept driving" and "brake" not in robot.checks, robot.drive_result
         brakes[0] = True
         assert opens("brake", "pause")[0] == 200 and await done() == "it stops by itself", robot.drive_result
         assert Robot(robot.path).checks == {"connection": port, "brake": True}
@@ -1996,6 +1994,7 @@ async def remote_demo(robot, press, injected, lines, settle):
         await asyncio.sleep(0.05)
         assert [m["ctrlCode"] for m in seen] == [3013, 4000, 4000, 4000] and robot.driving is None
     finally:
+        reporting.cancel()
         globals()["ROBOT"], Remote.__init__.__defaults__ = real, (real,)
         transport.close()
         injected.clear()

@@ -283,7 +283,7 @@
     </footer>
   </main>
   <script>
-    const names = { sweep: "Cleaning", reAppointClean: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
+    const names = { sweep: "Cleaning", reAppointClean: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged", rfctrl: "Remote control" };
     const byId = (id) => document.getElementById(id);
     // English is what the page is written in; texts.js holds the others, in the order of this list.
     const languages = { en: "English", de: "Deutsch", fr: "Français", es: "Español" };
@@ -696,12 +696,12 @@
       button.textContent = t(driving || open === "drive" ? "Stop driving" : open ? "Test is running …" : { connection: "1. Test the connection", brake: "2. Test the stopping", drive: "Start driving" }[next]);
       if (open && open !== "drive") button.disabled = true;
       byId("remote-text").textContent = t({
-        connection: "Opens remote control for a few seconds and leaves it again. The robot does not move and may stand on its dock.",
-        brake: "The robot drives about 10 cm and then gets no command for a moment. It must stop by itself, or driving stays locked. Start a cleaning, pause it on free floor away from stairs, and stay next to it.",
+        connection: "Opens remote control and leaves it again; that takes up to 20 seconds. The robot does not move and may stand on its dock.",
+        brake: "The robot drives about 10 cm and then gets no command for a moment. It must stop by itself, or driving stays locked. Start a cleaning, pause it away from stairs with a meter of free floor ahead, and stay next to it.",
         drive: "Only drive where you see the robot, and away from stairs: whether it notices them and no-go zones here is unknown.",
       }[next]);
       byId("remote-text").hidden = driving;
-      byId("remote-result").textContent = !result || open ? "" : `${t(result.text)}${"after" in result ? ` (${t("driven {0} cm, then {1} cm more", result.moved, result.after)})` : ""}.`;
+      byId("remote-result").textContent = !result || open ? "" : `${t(result.text)}${"moved" in result ? ` (${result.moved} cm)` : ""}.`;
     }
 
     byId("remote-open").addEventListener("click", async () => {
