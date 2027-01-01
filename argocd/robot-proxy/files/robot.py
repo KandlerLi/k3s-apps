@@ -2,12 +2,13 @@
 
 import asyncio
 import base64
+import contextlib
 import datetime
 import glob
 import gzip
-import ipaddress
 import hashlib
 import io
+import ipaddress
 import json
 import math
 import os
@@ -67,6 +68,8 @@ PLAIN_ORIGIN = "http://q.smart.360.cn:443"
 OWN_VOICE, OWN_BASE = "kehoo", "devoiceen"
 OWN_SOUNDS = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/cat.tar.gz"
 OWN_SHA256 = "a74e77b19dc81e3b556f70bb714c045708252a685ad9f93f0e46f339958c2b20"
+# More such voices can be uploaded on the page. They stay on the volume: a person's voice doesn't belong in a public repository.
+OWN_KEPT, UPLOAD_MAX = 5, 8 << 20
 # No package is near this size; and how long a download may take, because the vendor's server can be slow.
 PACKAGE_MAX, DOWNLOAD_SECONDS = 20 << 20, 300
 # Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
@@ -125,6 +128,27 @@ def download(url, limit=PACKAGE_MAX):
 def sounds_in(package):
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as tar:
         return {member.name.removeprefix("./"): tar.extractfile(member).read() for member in tar if member.isfile()}
+
+
+def uploaded(content):
+    """Checks a voice that someone uploads: a .tar.gz with nothing but Q###.mp3 files."""
+    try:
+        # Small files can unpack to huge ones, so this looks before anything is read.
+        unpacking = zlib.decompressobj(31)
+        data = unpacking.decompress(content, PACKAGE_MAX)
+        if not unpacking.eof or unpacking.unused_data:
+            raise ValueError
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            files = [member for member in tar if not member.isdir()]
+            if not files or sum(member.size for member in files) > PACKAGE_MAX:
+                raise ValueError
+            for member in files:
+                if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or not re.fullmatch(r"(\./)?Q\d{3}\.mp3", member.name):
+                    raise ValueError
+                if not re.match(rb"ID3|\xff[\xe0-\xff]", tar.extractfile(member).read(3)):
+                    raise ValueError
+    except (ValueError, zlib.error, tarfile.TarError, EOFError):
+        raise ValueError("this file is not a voice") from None
 
 
 def replaced(package, sounds):
@@ -420,15 +444,15 @@ class Robot:
         self.voice, self.voice_error = None, None
         # The package it is downloading, and how much of it, in percent.
         self.voice_loading = None
-        # Our own voice: the task that builds it, and whether the last one failed.
-        self.building, self.build_failed = None, False
+        # Our own voices: the task that builds one, which one, and the one that failed last.
+        self.building, self.building_id, self.build_failed = None, None, None
         # Kept on the volume: which remote control tests passed, voice packages, names for rooms, schedules, past cleanings, the robot's messages.
-        self.names, self.schedules, self.history, self.messages, self.voices, self.checks = {}, [], [], [], [], {}
+        self.names, self.schedules, self.history, self.messages, self.voices, self.own, self.checks = {}, [], [], [], [], [], {}
         try:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
-            for name in ("names", "schedules", "history", "messages", "voices", "voice", "checks"):
+            for name in ("names", "schedules", "history", "messages", "voices", "own", "voice", "checks"):
                 setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
@@ -438,7 +462,7 @@ class Robot:
 
     def save(self):
         try:
-            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "voice", "checks")})
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "own", "voice", "checks")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
 
@@ -523,53 +547,106 @@ class Robot:
     def own_base(self):
         return next((v for v in self.voices if v["id"] == OWN_BASE), None)
 
-    def own_path(self, base):
-        return os.path.join(os.path.dirname(self.path), f"voice-{base['md5'][:8]}-{OWN_SHA256[:8]}.tar.gz")
+    def own_voices(self):
+        return [{"id": OWN_VOICE, "title": "Baozi", "sha256": OWN_SHA256}, *self.own]
+
+    def own_voice(self, choice):
+        found = next((v for v in self.own_voices() if v["id"] == choice.get("id")), None)
+        if not found:
+            raise ValueError("unknown voice package")
+        return found
+
+    def own_path(self, base, voice):
+        return os.path.join(os.path.dirname(self.path), f"voice-{base['md5'][:8]}-{voice['sha256'][:8]}.tar.gz")
+
+    def upload_path(self, voice):
+        return os.path.join(os.path.dirname(self.path), f"own-{voice['id']}.tar.gz")
 
     def own_state(self):
         base = self.own_base()
         if not base:
-            return None
-        return "preparing" if self.building else "failed" if self.build_failed else "ready" if os.path.exists(self.own_path(base)) else "new"
+            return []
+        state = lambda v: "preparing" if v["id"] == self.building_id else "failed" if v["id"] == self.build_failed else "ready" if os.path.exists(self.own_path(base, v)) else "new"  # noqa: E731
+        return [{"id": v["id"], "title": v["title"], "state": state(v)} for v in self.own_voices()]
 
-    def use_own_voice(self):
-        """The command that installs our own voice, or None while the package is being built; then it is sent afterwards."""
+    def upload_voice(self, title, content):
+        """Keeps an uploaded voice; one of the same name gives way."""
+        title = " ".join(title.split())[:30]
+        plain = re.sub(r"[^a-z0-9]", "", title.lower())[:20]
+        if not plain:
+            raise ValueError("the name needs letters")
+        voice = {"id": OWN_VOICE + plain, "title": title, "sha256": hashlib.sha256(content).hexdigest()}
+        others = [v for v in self.own if v["id"] != voice["id"]]
+        if len(others) >= OWN_KEPT:
+            raise ValueError("too many voices, delete one first")
+        if len(content) > UPLOAD_MAX:
+            raise ValueError("this file is not a voice")
+        uploaded(content)
+        self.write_file(self.upload_path(voice), content)
+        self.own, self.build_failed = [*others, voice], None
+        say(f"own voice: uploaded, {len(self.own)} kept")
+        self.keep()
+
+    def drop_own_voice(self, choice):
+        voice = self.own_voice(choice)
+        if voice["id"] == OWN_VOICE:
+            raise ValueError("unknown voice package")
+        self.own = [v for v in self.own if v["id"] != voice["id"]]
         base = self.own_base()
+        for path in (self.upload_path(voice), *([self.own_path(base, voice)] if base else [])):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+        self.keep()
+
+    def use_own_voice(self, choice):
+        """The command that installs one of our own voices, or None while the package is being built; then it is sent afterwards."""
+        base, voice = self.own_base(), self.own_voice(choice)
         if not base:
             raise ValueError("unknown voice package")
         if self.mode not in DOCKED:
             raise ValueError("only while the robot is on its dock")
         try:
-            with open(self.own_path(base), "rb") as f:
+            with open(self.own_path(base, voice), "rb") as f:
                 content = f.read()
         except FileNotFoundError:
+            if self.building and self.building_id != voice["id"]:
+                raise ValueError("another voice is being prepared") from None
             if not self.building:
-                self.building = asyncio.get_running_loop().create_task(self.build_own_voice(base))
+                self.building, self.building_id = asyncio.get_running_loop().create_task(self.build_own_voice(base, voice)), voice["id"]
                 self.details_version += 1
             return None
-        return VOICE, {"cmd": "downloadAndApply", "id": OWN_VOICE, "downUrl": self.offer_file(content, PLAIN_ORIGIN), "md5sum": hashlib.md5(content).hexdigest(), "size": len(content), "lang": base["lang"]}
+        return VOICE, {"cmd": "downloadAndApply", "id": voice["id"], "downUrl": self.offer_file(content, PLAIN_ORIGIN), "md5sum": hashlib.md5(content).hexdigest(), "size": len(content), "lang": base["lang"]}
 
-    async def build_own_voice(self, base):
+    async def build_own_voice(self, base, voice):
         try:
-            await asyncio.to_thread(self.make_own_voice, base)
-            self.build_failed = False
+            await asyncio.to_thread(self.make_own_voice, base, voice)
+            self.build_failed = None
             say("own voice: built")
-            self.send("ownvoice", *self.use_own_voice())
+            self.send("ownvoice", *self.use_own_voice(voice))
         except Exception as e:
             # Built but no longer on the dock is no failure: the next press sends it.
-            self.build_failed = not os.path.exists(self.own_path(base))
+            self.build_failed = None if os.path.exists(self.own_path(base, voice)) else voice["id"]
             say(f"own voice: {type(e).__name__}{f', {e}' if isinstance(e, ValueError) else ''}")
         finally:
-            self.building, self.details_version = None, self.details_version + 1
+            self.building, self.building_id, self.details_version = None, None, self.details_version + 1
 
-    def make_own_voice(self, base):
-        package, sounds = download(base["url"]), download(OWN_SOUNDS)
+    def make_own_voice(self, base, voice):
+        if voice["id"] == OWN_VOICE:
+            sounds = download(OWN_SOUNDS)
+        else:
+            with open(self.upload_path(voice), "rb") as f:
+                sounds = f.read()
+        package = download(base["url"])
         # The vendor serves packages without TLS; this checksum came in the app's encrypted command.
-        if hashlib.md5(package).hexdigest() != base["md5"] or hashlib.sha256(sounds).hexdigest() != OWN_SHA256:
+        if hashlib.md5(package).hexdigest() != base["md5"] or hashlib.sha256(sounds).hexdigest() != voice["sha256"]:
             raise ValueError("wrong checksum")
-        content, path = replaced(package, sounds_in(sounds)), self.own_path(base)
-        for old in glob.glob(os.path.join(glob.escape(os.path.dirname(path)), "voice-*")):
-            os.remove(old)
+        content, current = replaced(package, sounds_in(sounds)), {self.own_path(base, v) for v in self.own_voices()}
+        for old in glob.glob(os.path.join(glob.escape(os.path.dirname(self.path)), "voice-*")):
+            if old not in current:
+                os.remove(old)
+        self.write_file(self.own_path(base, voice), content)
+
+    def write_file(self, path, content):
         with open(path + ".new", "wb") as f:
             f.write(content)
         os.replace(path + ".new", path)
@@ -818,8 +895,21 @@ class Robot:
             return
         # Always answered here: nothing on this port may go anywhere else.
         request = flow.request
-        status, kind, body = self.page(request.method, request.path, request.headers.get("sec-fetch-site"), request.get_text(strict=False))
+        site = request.headers.get("sec-fetch-site")
+        if (request.method, request.path.partition("?")[0]) == ("POST", "/voice"):
+            status, kind, body = self.upload(site, request.query.get("title", ""), request.raw_content or b"")
+        else:
+            status, kind, body = self.page(request.method, request.path, site, request.get_text(strict=False))
         flow.response = http.Response.make(status, body, {"Content-Type": kind, "Cache-Control": "no-store", "Content-Security-Policy": CSP})
+
+    def upload(self, site, title, content):
+        if site != "same-origin":
+            return 403, "text/plain", "only from the control page"
+        try:
+            self.upload_voice(title, content)
+        except ValueError as e:
+            return 400, "text/plain", str(e)
+        return 200, "text/plain", "saved"
 
     def page(self, method, path, site, text=""):
         if (method, path) == ("GET", "/"):
@@ -853,7 +943,7 @@ class Robot:
             if name in own:
                 self.remember(name, choice)
                 return 200, "text/plain", "saved"
-            command = self.use_own_voice() if name == "ownvoice" else self.command_for(name, choice)
+            command = self.use_own_voice(choice) if name == "ownvoice" else self.command_for(name, choice)
             if not command:
                 return 200, "text/plain", "preparing, this can take some minutes"
             info, data = command
@@ -908,7 +998,7 @@ class Robot:
             "voice": self.voice,
             "voiceError": self.voice_error,
             "voiceLoading": self.voice_loading,
-            "ownVoice": self.own_state(),
+            "ownVoices": self.own_state(),
             "maps": [
                 {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
                 for m in self.maps[::-1]
@@ -920,6 +1010,8 @@ class Robot:
         """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
         if name == "savemap":
             return self.save_map()
+        if name == "dropvoice" and "id" in choice:
+            return self.drop_own_voice(choice)
         if name == "dropvoice":
             drop = self.known_voice(choice)
             self.voices = [v for v in self.voices if v is not drop]
@@ -2036,17 +2128,18 @@ async def own_voice_demo(robot, press):
             tar.addfile(member, io.BytesIO(b"old"))
     files = {"http://example.com/v": buffer.getvalue(), OWN_SOUNDS: own}
     assert "Q045.mp3" in sounds
-    assert press("ownvoice") == 400 and robot.details()["ownVoice"] is None
+    assert press("ownvoice", id=OWN_VOICE) == 400 and robot.details()["ownVoices"] == []
     robot.voices = [{"md5": "0" * 32, "size": 5, "url": "http://example.com/v", "id": OWN_BASE, "lang": "en_us", "at": 1}]
     sent, robot.send = [], lambda *command: sent.append(command) or True
+    state = lambda: [v["state"] for v in robot.details()["ownVoices"]]  # noqa: E731
     try:
         download = files.__getitem__
         # A package that isn't the vendor's never reaches the robot.
-        assert press("ownvoice") == 200 and robot.details()["ownVoice"] == "preparing"
+        assert press("ownvoice", id=OWN_VOICE) == 200 and state() == ["preparing"]
         await robot.building
-        assert robot.details()["ownVoice"] == "failed" and not sent
+        assert state() == ["failed"] and not sent
         robot.voices[0]["md5"] = hashlib.md5(files["http://example.com/v"]).hexdigest()
-        assert press("ownvoice") == press("ownvoice") == 200
+        assert press("ownvoice", id=OWN_VOICE) == press("ownvoice", id=OWN_VOICE) == 200
         await robot.building
         name, info, data = sent.pop()
         content = robot.offered(data["downUrl"].removeprefix(PLAIN_ORIGIN))
@@ -2060,10 +2153,39 @@ async def own_voice_demo(robot, press):
             pass
         # Built once: the next time it is sent at once, and only on the dock.
         download = None
-        assert press("ownvoice") == 200 and sent.pop()[2]["md5sum"] == data["md5sum"] and robot.details()["ownVoice"] == "ready"
+        assert press("ownvoice", id=OWN_VOICE) == 200 and sent.pop()[2]["md5sum"] == data["md5sum"] and state() == ["ready"]
         mode, robot.mode = robot.mode, "sweep"
-        assert press("ownvoice") == 400 and not sent
+        assert press("ownvoice", id=OWN_VOICE) == 400 and not sent
         robot.mode = mode
+        # An uploaded voice: nothing but sounds gets in, and it stands beside the first one.
+        def pack(name, content=b"ID3 new", kind=tarfile.REGTYPE, size=None):
+            packed = io.BytesIO()
+            with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+                member = tarfile.TarInfo(name)
+                member.size, member.type = len(content) if size is None else size, kind
+                tar.addfile(member, io.BytesIO(content + bytes((size or 0) - len(content) if size else 0)))
+            return packed.getvalue()
+
+        good = pack("./Q045.mp3")
+        for bad in (b"", b"x", good[:-9], good + good, pack("../Q045.mp3"), pack("Q045.sh"), pack("Q045.mp3", b"<html>"), pack("Q045.mp3", b"", tarfile.SYMTYPE), pack("Q045.mp3", size=PACKAGE_MAX + 1)):
+            assert robot.upload("same-origin", "Ada", bad)[0] == 400
+        assert robot.upload("cross-site", "Ada", good)[0] == 403 and robot.upload("same-origin", " ../ ", good)[0] == 400 and not robot.own
+        assert robot.upload("same-origin", " Ada L. ", good)[0] == 200 and Robot(robot.path).own == robot.own
+        assert robot.details()["ownVoices"][1] == {"id": "kehooadal", "title": "Ada L.", "state": "new"}
+        download = files.__getitem__
+        assert press("ownvoice", id="kehooadal") == 200 and state() == ["ready", "preparing"]
+        await robot.building
+        data = sent.pop()[2]
+        assert data["id"] == "kehooadal" and state() == ["ready", "ready"] and sounds_in(robot.offered(data["downUrl"].removeprefix(PLAIN_ORIGIN)))["Q045.mp3"] == b"ID3 new"
+        # The same name replaces it, and then it is built again.
+        assert robot.upload("same-origin", "ada l", pack("Q045.mp3", b"ID3 newer"))[0] == 200 and state() == ["ready", "new"] and len(robot.own) == 1
+        assert press("dropvoice", id=OWN_VOICE) == 400 and press("dropvoice", id="kehooadal") == 200 and state() == ["ready"]
+        assert not glob.glob(os.path.join(os.path.dirname(robot.path), "own-*")) and press("ownvoice", id="kehooadal") == 400
+        for n in range(OWN_KEPT):
+            assert robot.upload("same-origin", f"voice {n}", good)[0] == 200
+        assert robot.upload("same-origin", "one more", good)[0] == 400
+        for v in robot.own:
+            assert press("dropvoice", id=v["id"]) == 200
     finally:
         download = real
         del robot.send

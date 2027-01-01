@@ -240,7 +240,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   in our certificate. It has its own id, so the original stays on the robot.
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
-  session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.
+  session. The ConfigMap is applied server-side, because it is
+  larger than the 262 KB that a client-side apply can take.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
   Schedules, past cleanings and messages are on the small volume, which is not backed up.
@@ -249,6 +250,11 @@ in `k3s-bootstrap`'s `argocd.tf`.
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
   our own command the proxy puts the page's rooms into that answer. Cleanings
   started in the vendor app keep the cloud's answer.
+  More voices can be uploaded on the page (`POST /voice`, the only path that takes up to 8 MiB):
+  a `tar.gz` with nothing but `Q###.mp3` files, which replace the same files of the German
+  package. The proxy checks the content, never unpacks it to disk, and keeps up to five in
+  `/data`. So a voice with a real person's recordings stays out of this public repository;
+  it has no backup, so keep the file.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and

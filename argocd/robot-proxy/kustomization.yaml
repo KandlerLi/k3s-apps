@@ -18,3 +18,6 @@ configMapGenerator:
     options:
       # The apps Argo CD's Role names the ConfigMap.
       disableNameSuffixHash: true
+      # Too large for the annotation that a client-side apply writes (262 KB).
+      annotations:
+        argocd.argoproj.io/sync-options: ServerSideApply=true

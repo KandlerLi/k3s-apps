@@ -121,6 +121,15 @@ routes:
       average: 120
       burst: 60
     max_body_bytes: 16384
+  # Only this path of the same page takes a voice package; the others keep their small limit.
+  robot-voice:
+    rule: Host(`robot.jkandler.de`) && Path(`/voice`)
+    url: http://robot-proxy-svc:80
+    forward_auth: true
+    rate_limit:
+      average: 6
+      burst: 6
+    max_body_bytes: 8388608
   stalwart:
     rule: Host(`stalwart.jkandler.de`)
     priority: 10
