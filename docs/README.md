@@ -214,6 +214,7 @@ in `k3s-bootstrap`'s `argocd.tf`.
   driving. The pad stays locked until two tests on the page have passed: opening the mode
   without moving, and a short drive after which the robot must stop although no packet
   comes. Their results are in `state.json`; the log shows the port.
+  The robot silently ignores long packets (108 bytes work, 134 don't), so the speeds are rounded.
   The robot answers each packet from another UDP port than the one it named, so its answers
   end at the homeserver's NAT. The proxy does without them: the mode and the position come
   from the robot's usual reports, every two to three seconds.
