@@ -230,7 +230,9 @@ in `k3s-bootstrap`'s `argocd.tf`.
   package itself on first use: it downloads the original (only served over plain HTTP, hence
   egress on port 80; checked against the MD5 in the app's encrypted command) and our sound
   from GitHub (pinned SHA-256), keeps the result on its volume, and lets the robot download it under
-  the cloud's name. It has its own id, so the original stays on the robot.
+  the cloud's name. That is plain HTTP on port 443, which Traefik hands to the push listener: over
+  HTTPS the robot gave up with error 8 before any request arrived, probably because of the name
+  in our certificate. It has its own id, so the original stays on the robot.
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
   session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.

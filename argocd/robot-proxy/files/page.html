@@ -663,7 +663,7 @@
     async function drawDetails(version) {
       const answer = await get("details");
       if (!answer.ok) return;
-      const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoice } = await answer.json();
+      const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoice, voiceError } = await answer.json();
       list("maps", maps.map(({ id, at, rooms }) => {
         const corners = rooms.flat().map(place), xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]), left = Math.min(...xs), top = Math.min(...ys);
         const plan = svg("svg", { class: "plan", "aria-hidden": true, viewBox: corners.length ? `${left} ${top} ${Math.max(...xs) - left} ${Math.max(...ys) - top}` : "0 0 1 1" });
@@ -687,7 +687,7 @@
         buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
         return [`${voiceName(id)}, ${when(at)}`, buttons];
       })], t("None yet."));
-      byId("voice").textContent = voice ? t("The robot speaks: {0}", voiceName(voice)) : "";
+      byId("voice").textContent = [voiceError && t("The robot refused the voice (code {0}).", voiceError), voice && t("The robot speaks: {0}", voiceName(voice))].filter(Boolean).join(" ");
       byId("quiet").hidden = !quiet;
       byId("load").hidden = Boolean(quiet);
       if (quiet && !byId("quiet").contains(document.activeElement)) { byId("quiet-on").checked = quiet.on; byId("quiet-start").value = quiet.start; byId("quiet-end").value = quiet.end; }
