@@ -200,11 +200,17 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Quiet hours are on the robot, in one list with the vendor app's timers (`21001`). The
   proxy reads that list on a button press (`21002`), changes only the quiet hours, and
   refuses if it read the list more than two minutes ago.
-  The page has four views: cleaning, map, schedules, and the rest.
+  The page has four views: cleaning, map, schedules, and a toolbox with the rest. Rotating
+  the map only turns it in that browser.
+  Saved maps are whole map reports, the last five, in `maps.json` on the small volume. To
+  put one back (`21025`) or to let the robot forget its map (`21024` `cancleMap`), the
+  robot must be on its dock, and the current map is saved first. The robot downloads a
+  saved map under the cloud's own name; the proxy answers that one random path for five
+  minutes and nothing else there.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
   Schedules, past cleanings and messages are on the small volume, which is not backed up.
-  The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
+  The current map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
   our own command the proxy puts the page's rooms into that answer. Cleanings
