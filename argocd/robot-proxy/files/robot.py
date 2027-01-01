@@ -35,8 +35,6 @@ STATUS, MAP = "20001", "20002"
 REFRESH = {"mainCmds": ["21014"], "cmds": [{"data": {}, "infoType": i} for i in ("21014", STATUS, "21008")]}
 # The robot then reports for about a minute by itself; asking again before that keeps the page live.
 REFRESH_SECONDS = 45
-# The trail comes only on request. The page asks for the state every 3 seconds.
-MOVING, TRAIL_SECONDS = ("sweep", "pause", "backcharge"), 2
 # How long the robot may take to ask for the rooms of a cleaning that we started.
 ROOMS_SECONDS = 60
 # Only reports the state that the app shows, up to half a minute late.
@@ -202,7 +200,7 @@ class Robot:
         self.status, self.map, self.map_version, self.refreshed = {}, None, 0, 0
         # The map's grid of walls, which changes during a cleaning; the trail of the cleaning with this number.
         self.walls, self.walls_version = None, 0
-        self.run, self.trail, self.trail_asked = None, [], 0
+        self.run, self.trail = None, []
         # Our last room cleaning, for when the robot asks for its rooms: cleaning ID, rooms, when.
         self.rooms = None
         try:
@@ -357,9 +355,7 @@ class Robot:
         if now - self.refreshed >= REFRESH_SECONDS:
             self.refreshed = now
             self.transmit(BATCH, REFRESH, logged=False)
-        elif now - self.trail_asked >= (TRAIL_SECONDS if self.mode in MOVING else REFRESH_SECONDS):
-            self.trail_asked = now
-            self.transmit(MAP_POLL, {"startPos": len(self.trail), "userId": "0", "mask": 0}, logged=False)
+        # Never for the trail: the robot restarted after each of our own MAP_POLL queries.
 
     def learn(self, message):
         """Takes status and map out of a report, or out of each part of an answer to a batch."""
@@ -377,13 +373,13 @@ class Robot:
             self.learn_map(data)
 
     def follow(self, data):
-        """Adds a part of the trail, ours or one that the vendor app asked for."""
+        """Adds a part of the trail that the vendor app asked for."""
         run, start, part = data.get("pathID"), data.get("startPos"), points(data.get("posArray"))
         if type(run) is not int or type(start) is not int or len(part) != len(data.get("posArray") or []):
             return
         if run != self.run:
-            # A new cleaning; unless this is its beginning, the next question starts there.
-            self.run, self.trail, self.trail_asked = run, [], 0
+            # A new cleaning.
+            self.run, self.trail = run, []
         if 0 <= start <= len(self.trail) < start + len(part):
             self.trail[start:] = part
 
@@ -576,8 +572,8 @@ class Robot:
         self.acks[ack] = time.time() if logged else None
         # Like the cloud's own numbers, so that its next command still comes after ours.
         self.sequence = max(self.sequence + 1, sequence_at(time.time()))
-        if info not in (ROOMS, MAP_POLL):
-            # Text, not an object: the robot acknowledges an object but ignores it. The app sends only these two as one.
+        if info != ROOMS:
+            # Text, not an object: the robot acknowledges an object but ignores it. Only the room cleaning is an object.
             data = json.dumps(data, separators=(",", ":"))
         # The robot doesn't check these two IDs.
         extend = {"taskid": str(uuid.uuid4()), "usid": secrets.token_hex(16)}
@@ -739,7 +735,7 @@ def demo():
         def state():
             return json.loads(robot.page("GET", "/state", None)[2])
 
-        # It asks the robot for news, then for the trail, but not at every refresh of the page, and not in the log.
+        # It asks the robot for news, never for the trail, but not at every refresh of the page, and not in the log.
         def asked():
             state()
             if not injected:
@@ -751,11 +747,11 @@ def demo():
 
         logged = len(lines)
         assert robot.page("GET", "/walls", None)[2] == "null"
-        assert asked()[0] == "30000" and asked() == ("21011", {"startPos": 0, "userId": "0", "mask": 0}) and asked() is None
+        assert asked()[0] == "30000" and asked() is None
         assert len(lines) == logged
         assert {k: v for k, v in state().items() if v is not None} == {"missing": [], "map": 1, "walls": 0, "trail": 0}
 
-        # The trail grows by parts; a gap is asked for again, a new cleaning starts over.
+        # The trail grows by parts; one after a gap is left out, a new cleaning starts over.
         def part(run, start, *part):
             robot.learn({"infoType": 21011, "data": {"pathID": run, "startPos": start, "posArray": list(part)}})
             return robot.trail
@@ -763,13 +759,13 @@ def demo():
         assert part(8, 0, [1, 1], [2, 2]) == [[1, 1], [2, 2]] and part(8, 1, [2, 2], [3, 3]) == [[1, 1], [2, 2], [3, 3]]
         assert len(part(8, 9, [9, 9])) == 3 and len(part(8, 0, [1, 1])) == 3 and len(part(8, 3, "junk")) == 3
         assert json.loads(robot.page("GET", "/trail/2", None)[2]) == {"run": 8, "points": [[3, 3]]}
-        assert robot.page("GET", "/trail/-1", None)[0] == 404 and asked()[1]["startPos"] == 3 and asked() is None
-        assert part(9, 3, [4, 4]) == [] and asked()[1]["startPos"] == 0 and asked() is None
+        assert robot.page("GET", "/trail/-1", None)[0] == 404 and asked() is None
+        assert part(9, 3, [4, 4]) == [] and asked() is None
         grid = {"width": 2, "height": 1, "x_min": -1.5, "y_min": 0, "resolution": 0.05, "map": "A B="}
         robot.learn({"infoType": 20002, "data": grid})
         robot.learn({"infoType": 20002, "data": {**grid, "width": 1 << 40}})
         assert json.loads(robot.page("GET", "/walls", None)[2])["grid"] == "A+B=" and state()["walls"] == 1 and state()["map"] == 1
-        robot.refreshed = robot.trail_asked = time.time() + 999
+        robot.refreshed = time.time() + 999
         robot.set_mode("charge", False)
         robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
         robot.set_mode("charge", False)
