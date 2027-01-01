@@ -224,7 +224,7 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Voice packages (`21027`): when the vendor app installs one, the proxy remembers its address
   and can install it again; the robot downloads it only if it lacks that version. A package is
   a plain `tar.gz` of about 150 MP3 files (`Q001.mp3` and so on), without a signature in it.
-  Our own voice ("Kehoo") talks like a cat: the vendor's German package with the announcements in
+  Our own voice ("Baozi" on the page, `kehoo` on the robot) talks like a cat: the vendor's German package with the announcements in
   `files/cat.tar.gz` replaced (all are listed in `argocd/robot-proxy/announcements.md`); faults and firmware
   messages stay the vendor's, so that they still say what to do. They are made with the free (CC0) Piper voices `de_DE-kerstin-low` (the
   sentence, raised by 25 %) and `de_DE-thorsten-high` (the "Miau", raised by 80 %, with vibrato),
