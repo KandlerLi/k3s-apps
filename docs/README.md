@@ -337,7 +337,8 @@ docs' "Argo CD"). This repo holds its side of the UI on
   keep static names for that reason.
 - **Secrets come from ESO** (ADR 0032, every app since 2026-11-15). An
   app with Secrets has an `externalsecret.yaml` (keys from Secrets
-  Manager through its namespace's SecretStore, refreshed hourly; composite
+  Manager, or Parameter Store for groups that have moved there, ADR 0044,
+  through its namespace's SecretStore, refreshed hourly; composite
   files such as Authelia's `configuration.yml` are ESO templates) and the
   Deployment annotation `secret.reloader.stakater.com/reload: <secrets>`,
   so Reloader restarts it after a rotation (a CronJob reads its Secrets at

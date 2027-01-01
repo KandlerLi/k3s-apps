@@ -17,12 +17,14 @@ fail() {
 [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = "--new" ]; } || fail "usage: $(basename "$0") <grafana|bulwark|paperless|vaultwarden|vikunja|nextcloud|argocd|argocd-platform> [--new]"
 client="$1"
 new_client="${2:-}"
+# Set for clients whose values moved to Parameter Store (ADR 0044).
+client_parameter=""
 case "$client" in
   grafana)
     client_secret_id="home-infra/grafana"
     ;;
   bulwark)
-    client_secret_id="k3s-apps/bulwark"
+    client_parameter="/k3s-apps/bulwark/oidc-client-secret"
     ;;
   paperless)
     client_secret_id="k3s-apps/paperless"
@@ -104,6 +106,11 @@ else
   sleep 1
 fi
 
+if [ -n "${client_parameter}" ]; then
+  aws ssm get-parameter --name "${client_parameter}" --region "${region}" --query Parameter.Version --output text >/dev/null \
+    || fail "can't read ${client_parameter} -- nothing was changed"
+fi
+
 echo "==> writing the new hash into ${authelia_secret_id}"
 authelia_json="$(aws secretsmanager get-secret-value --secret-id "${authelia_secret_id}" --region "${region}" \
   --query SecretString --output text)" || fail "get-secret-value for ${authelia_secret_id} failed"
@@ -120,21 +127,28 @@ aws secretsmanager put-secret-value --secret-id "${authelia_secret_id}" --region
   --secret-string "file://${tmp_authelia}" --query VersionId --output text >/dev/null \
   || fail "put-secret-value for ${authelia_secret_id} failed"
 
-echo "==> writing the new plaintext into ${client_secret_id}"
-client_json="$(aws secretsmanager get-secret-value --secret-id "${client_secret_id}" --region "${region}" \
-  --query SecretString --output text)" || fail "get-secret-value for ${client_secret_id} failed"
-if [ -n "${new_client}" ]; then
-  echo "${client_json}" | jq -e --arg k "${plaintext_key}" 'has($k) | not' >/dev/null \
-    || fail "${client_secret_id} already has \"${plaintext_key}\" -- drop --new to rotate it"
+if [ -n "${client_parameter}" ]; then
+  echo "==> writing the new plaintext into ${client_parameter}"
+  printf '%s' "${plaintext}" | aws ssm put-parameter --name "${client_parameter}" --region "${region}" \
+    --type SecureString --overwrite --value file:///dev/stdin >/dev/null \
+    || fail "put-parameter for ${client_parameter} failed"
 else
-  echo "${client_json}" | jq -e --arg k "${plaintext_key}" 'has($k)' >/dev/null \
-    || fail "${client_secret_id} has no \"${plaintext_key}\" key -- aborting rather than guessing"
+  echo "==> writing the new plaintext into ${client_secret_id}"
+  client_json="$(aws secretsmanager get-secret-value --secret-id "${client_secret_id}" --region "${region}" \
+    --query SecretString --output text)" || fail "get-secret-value for ${client_secret_id} failed"
+  if [ -n "${new_client}" ]; then
+    echo "${client_json}" | jq -e --arg k "${plaintext_key}" 'has($k) | not' >/dev/null \
+      || fail "${client_secret_id} already has \"${plaintext_key}\" -- drop --new to rotate it"
+  else
+    echo "${client_json}" | jq -e --arg k "${plaintext_key}" 'has($k)' >/dev/null \
+      || fail "${client_secret_id} has no \"${plaintext_key}\" key -- aborting rather than guessing"
+  fi
+  tmp_client="$(mktemp)"
+  echo "${client_json}" | jq --arg k "${plaintext_key}" --arg v "${plaintext}" '.[$k] = $v' > "${tmp_client}"
+  aws secretsmanager put-secret-value --secret-id "${client_secret_id}" --region "${region}" \
+    --secret-string "file://${tmp_client}" --query VersionId --output text >/dev/null \
+    || fail "put-secret-value for ${client_secret_id} failed"
 fi
-tmp_client="$(mktemp)"
-echo "${client_json}" | jq --arg k "${plaintext_key}" --arg v "${plaintext}" '.[$k] = $v' > "${tmp_client}"
-aws secretsmanager put-secret-value --secret-id "${client_secret_id}" --region "${region}" \
-  --secret-string "file://${tmp_client}" --query VersionId --output text >/dev/null \
-  || fail "put-secret-value for ${client_secret_id} failed"
 
 # ESO picks both values up within its hourly refresh; forcing it switches Authelia and the client together.
 now="$(date +%s)"
@@ -170,7 +184,7 @@ flow. Confirm for real:
   1. Sign out of ${client} if signed in.
   2. "Sign in with Authelia" on ${client} -- must reach a real Authelia
      login/consent screen and land back in ${client} authenticated.
-  3. If it fails, the two values are still both in Secrets Manager and
+  3. If it fails, the two values are still both in the secret store and
      in the live Kubernetes Secrets -- re-check you pasted the plaintext
      and hash from the SAME generation command, not from two different
      runs (the pair only matches if generated together).
