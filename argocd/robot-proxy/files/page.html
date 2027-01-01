@@ -11,19 +11,27 @@
     @media (prefers-color-scheme: dark) { :root { --bg: #14161a; --fg: #eaeaea; --muted: #a3a3a3; --accent: #a695d6; --border: #2a2d33; --card: #1c1f24; } }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
-    main { max-width: 30rem; margin: 0 auto; padding: 1.25rem 1rem; }
-    h1 { margin: 0 0 1rem; font-size: 1.5rem; }
-    section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+    main { display: flex; flex-direction: column; max-width: 30rem; min-height: 100dvh; margin: 0 auto; padding: 1rem 1rem 0; }
+    header { margin-bottom: .75rem; }
+    .unseen { position: absolute; clip-path: inset(50%); }
+    section { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: .75rem 1rem; margin-bottom: .75rem; }
     h2 { margin: 0; font-size: 1rem; }
     p { margin: 0; }
     .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-    .row + .row { margin-top: 1rem; }
+    .row + .row, h2 + .row, .row + h2 { margin-top: .75rem; }
     .wrap { flex-wrap: wrap; }
     #battery { white-space: nowrap; }
     #mode { font-size: 1.6rem; font-weight: 600; color: var(--accent); }
     #detail, #result { color: var(--muted); font-size: .95rem; }
-    #result { min-height: 1.6em; margin-bottom: 1rem; }
-    #map { display: block; width: 100%; max-height: 60vh; margin-bottom: .75rem; }
+    #result:empty, .buttons:not(:has(> :not([hidden]))) { display: none; }
+    #problem { padding: .4rem .75rem; border-left: .3rem solid #d33; font-weight: 600; }
+    #bar { position: sticky; bottom: 0; display: grid; gap: .5rem; margin: auto -1rem 0; padding: .5rem 1rem calc(.5rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
+    nav { display: flex; }
+    nav button { flex: 1; min-height: 2.75rem; padding: 0; background: none; border: 0; border-radius: 0; color: var(--muted); font-weight: 400; }
+    nav button[aria-current=true] { color: var(--accent); font-weight: 700; box-shadow: inset 0 3px var(--accent); }
+    #map { display: block; width: 100%; max-height: 50vh; }
+    #frame { overflow: auto; max-height: 50vh; margin-bottom: .5rem; }
+    #frame.big #map { width: 220%; max-height: none; }
     .room { cursor: pointer; outline: none; }
     .room polygon { fill: var(--accent); fill-opacity: .16; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
     .room:hover polygon, .room:focus-visible polygon { stroke: var(--accent); stroke-width: 3; }
@@ -39,89 +47,112 @@
     #trail { fill: none; stroke: var(--fg); stroke-opacity: .45; stroke-width: 50; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
     #dock { fill: #2a9d6f; pointer-events: none; }
     #robot { fill: var(--accent); stroke: var(--bg); stroke-width: 60; pointer-events: none; }
-    .choice { display: flex; }
-    .choice button { min-height: 2.75rem; padding: 0 .8rem; border-radius: 0; margin-left: -1px; font-weight: 400; }
-    .choice button:first-child { border-radius: .75rem 0 0 .75rem; }
-    .choice button:last-child { border-radius: 0 .75rem .75rem 0; }
-    .choice button[aria-pressed=true], .choice.days button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
-    #selection { margin-bottom: .75rem; }
-    #power { flex: 1 1 16rem; }
+    .choice { display: flex; overflow: hidden; border: 1px solid var(--border); border-radius: .75rem; }
+    .choice button { min-height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 0; font-weight: 400; }
+    #passes button { min-width: 3rem; }
+    .choice button:focus-visible { outline: 2px solid var(--fg); outline-offset: -4px; }
+    .choice button[aria-pressed=true], .chips button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+    #selection { flex: 1; font-size: .95rem; }
+    #power, #days, #room-power { flex: 1; }
     #tabs { margin-bottom: .75rem; }
-    #power button, #tabs button, .days button { flex: 1 1 auto; padding: 0 .25rem; }
-    details { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 0 1.25rem; margin-bottom: 1rem; }
-    summary { padding: 1rem 0; font-weight: 600; cursor: pointer; }
-    details > :last-child { margin-bottom: 1rem; }
+    #power button, #tabs button, #days button { flex: 1 1 auto; padding: 0 .25rem; }
+    details { background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: 0 1rem; margin-bottom: .75rem; }
+    summary { padding: .75rem 0; font-weight: 600; cursor: pointer; }
+    details > :last-child { margin-bottom: .75rem; }
+    h2 + ul { margin-top: .5rem; }
+    /* Choosing rooms or passes has no effect on a cleaning that runs. */
+    .busy[data-view=clean] :is(#tabs, #passes-row, #selection, #clear) { display: none; }
+    .busy #suction { margin-top: 0; }
+    .busy[data-view=clean] .room { pointer-events: none; }
+    .busy[data-view=clean] #zoom { margin-left: auto; }
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-top: 1px solid var(--border); }
     li span:last-child { text-align: right; }
-    .days { flex: 1; }
     #planned { margin-top: .75rem; }
+    .chips.row { justify-content: flex-start; gap: .5rem; }
     .muted { color: var(--muted); font-size: .95rem; }
-    input[type=time] { min-height: 2.75rem; padding: 0 .75rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: .75rem; }
-    input[type=checkbox] { width: 1.4rem; height: 1.4rem; accent-color: var(--accent); }
+    input[type=time], select { min-height: 2.75rem; padding: 0 .75rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: .75rem; }
+    input[type=checkbox] { width: 1.4rem; height: 1.4rem; margin: .66rem; accent-color: var(--accent); }
     input[type=range] { flex: 1; min-width: 0; min-height: 2.75rem; accent-color: var(--accent); }
     .small { white-space: nowrap; min-height: 2.75rem; padding: 0 1rem; }
     [hidden] { display: none !important; }
-    .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
-    button { min-height: 4rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
-    button:hover, button:focus-visible { border-color: var(--accent); color: var(--accent); }
+    .buttons { display: flex; gap: .5rem; }
+    .buttons button { flex: 1; }
+    button { min-height: 3.25rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
+    .main { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+    .main:hover, .main:focus-visible { color: var(--bg); filter: brightness(1.1); }
+    button:not(.main, [aria-pressed=true]):hover, button:not(.main, [aria-pressed=true]):focus-visible { border-color: var(--accent); color: var(--accent); }
     button:disabled { opacity: .45; cursor: default; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Robot vacuum</h1>
-    <section>
+    <h1 class="unseen">Robot vacuum</h1>
+    <header>
       <div class="row"><p id="mode" aria-live="polite">…</p><p id="battery"></p></div>
+      <p id="problem" role="alert" hidden></p>
       <p id="detail"></p>
-    </section>
-    <section id="rooms" hidden>
+    </header>
+    <section id="rooms" data-views="clean map" hidden>
       <div class="choice" id="tabs" role="group" aria-label="What to mark on the map">
-        <button data-tab="rooms" aria-pressed="true">Rooms</button><button data-tab="zone" aria-pressed="false">Zone</button><button data-tab="forbid" aria-pressed="false">No-go</button><button data-tab="wall" aria-pressed="false">Wall</button>
+        <button data-tab="rooms" data-views="clean">Rooms</button><button data-tab="zone" data-views="clean">Zone or spot</button><button data-tab="edit" data-views="map">Rooms</button><button data-tab="split" data-views="map">Divide</button><button data-tab="forbid" data-views="map">No-go</button><button data-tab="wall" data-views="map">Wall</button>
       </div>
-      <svg id="map" role="group" aria-label="Rooms">
+      <div id="frame"><svg id="map" role="group" aria-label="Map">
         <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><g id="drawn"></g><circle id="robot" r="170" visibility="hidden"/>
-      </svg>
-      <p id="selection"></p>
-      <div class="row"><button class="small needs-robot" id="save" hidden disabled>Save</button><button class="small" id="rename" hidden>Rename</button><button class="small" id="clear" hidden>Clear</button></div>
+      </svg></div>
+      <div class="row"><p id="selection"></p><button class="small" id="clear" hidden>Clear</button><button class="small" id="zoom" aria-pressed="false">Zoom</button></div>
+      <div class="row wrap" id="room" hidden><button class="small needs-robot" id="rename">Rename</button><select class="needs-robot" id="room-power" aria-label="Suction in this room"><option value="">Suction as set</option><option value="quiet">Always quiet</option><option value="auto">Always standard</option><option value="strong">Always strong</option><option value="max">Always max</option></select></div>
     </section>
-    <div class="buttons">
-      <button class="needs-robot" id="start" disabled>Clean whole home</button>
-      <button class="needs-robot" data-command="dock" disabled>Return to dock</button>
-      <button class="needs-robot" data-command="pause" disabled>Pause</button>
-      <button class="needs-robot" data-command="continue" disabled>Continue</button>
-    </div>
-    <p id="result" role="status"></p>
-    <section>
-      <div class="row"><h2>Passes</h2><div class="choice" id="passes" role="group" aria-label="Passes">
+    <section data-views="clean">
+      <div class="row" id="passes-row"><h2>Passes</h2><div class="choice" id="passes" role="group" aria-label="Passes">
         <button data-passes="1" aria-pressed="true">×1</button><button data-passes="2" aria-pressed="false">×2</button>
       </div></div>
-      <div class="row wrap"><h2>Suction</h2><div class="choice" id="power" role="group" aria-label="Suction">
+      <h2 id="suction">Suction</h2>
+      <div class="row"><div class="choice" id="power" role="group" aria-labelledby="suction">
         <button class="needs-robot" data-power="quiet" disabled>Quiet</button><button class="needs-robot" data-power="auto" disabled>Standard</button><button class="needs-robot" data-power="strong" disabled>Strong</button><button class="needs-robot" data-power="max" disabled>Max</button>
       </div></div>
-      <div class="row"><h2><label for="volume">Volume</label></h2><input class="needs-robot" id="volume" type="range" min="0" max="10" disabled><button class="small needs-robot" data-command="find" disabled>Find robot</button></div>
     </section>
-    <details>
-      <summary>Schedules</summary>
+    <section data-views="plan">
+      <h2>Schedules</h2>
       <ul id="schedules"></ul>
-      <div class="row"><input type="time" id="time" value="09:00" aria-label="Time"><button class="small" id="plan">Add</button></div>
-      <div class="row"><div class="choice days" id="days" role="group" aria-label="Days"></div></div>
+    </section>
+    <section data-views="plan">
+      <h2>New schedule</h2>
+      <div class="row"><label for="time">Time</label><input type="time" id="time" value="09:00"></div>
+      <div class="row"><div class="choice" id="days" role="group" aria-label="Days"></div></div>
+      <div class="row wrap chips" id="plan-rooms" role="group" aria-label="Rooms"></div>
+      <div class="row"><label for="plan-twice">Clean twice</label><input type="checkbox" id="plan-twice"></div>
       <p class="muted" id="planned"></p>
-    </details>
-    <details>
-      <summary>Worn parts</summary>
-      <ul id="parts"></ul>
-    </details>
-    <details>
+    </section>
+    <section data-views="more">
+      <div class="row"><h2>Where is it?</h2><button class="small needs-robot" data-command="find" disabled>Find robot</button></div>
+      <div class="row"><h2><label for="volume">Volume</label></h2><input class="needs-robot" id="volume" type="range" min="0" max="10" disabled></div>
+    </section>
+    <details data-views="more">
       <summary>Messages</summary>
       <ul id="messages"></ul>
     </details>
-    <details>
+    <details data-views="more">
       <summary>Past cleanings</summary>
       <p class="muted" id="totals"></p>
       <ul id="history"></ul>
     </details>
-    <details>
+    <details data-views="more">
+      <summary>Worn parts</summary>
+      <ul id="parts"></ul>
+    </details>
+    <details data-views="more">
+      <summary>Quiet hours</summary>
+      <p class="muted" id="quiet-hint">They are stored on the robot.</p>
+      <button class="small needs-robot" id="load" disabled>Load from the robot</button>
+      <div id="quiet" hidden>
+        <div class="row"><label for="quiet-on">Stay quiet</label><input type="checkbox" id="quiet-on"></div>
+        <div class="row"><label for="quiet-start">From</label><input type="time" id="quiet-start"></div>
+        <div class="row"><label for="quiet-end">Until</label><input type="time" id="quiet-end"></div>
+        <div class="row"><span></span><button class="small needs-robot" id="quiet-save" disabled>Save</button></div>
+      </div>
+    </details>
+    <details data-views="more">
       <summary>Settings</summary>
       <ul>
         <li><label for="led">Light on the robot</label><input class="needs-robot" type="checkbox" id="led" data-switch="led" disabled></li>
@@ -130,6 +161,22 @@
         <li><span>Restart the robot</span><button class="small needs-robot" id="restart" disabled>Restart</button></li>
       </ul>
     </details>
+    <footer id="bar">
+      <p id="result" role="status"></p>
+      <div class="buttons" data-views="clean">
+        <button class="needs-robot main" id="start" disabled>Clean whole home</button>
+        <button class="needs-robot main" data-command="pause" disabled>Pause</button>
+        <button class="needs-robot main" data-command="continue" disabled>Continue</button>
+        <button class="needs-robot" data-command="dock" disabled>Return to dock</button>
+      </div>
+      <div class="buttons" data-views="map">
+        <button class="needs-robot main" id="save" hidden disabled>Save</button>
+        <button class="needs-robot main" id="merge" hidden disabled>Join 2 rooms</button>
+        <button class="needs-robot" id="undo" hidden disabled>Undo</button>
+      </div>
+      <div class="buttons" data-views="plan"><button class="main" id="plan">Add schedule</button></div>
+      <nav aria-label="Views"><button data-view="clean">Clean</button><button data-view="map">Map</button><button data-view="plan">Schedule</button><button data-view="more">More</button></nav>
+    </footer>
   </main>
   <script>
     const names = { sweep: "Cleaning", reAppointClean: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
@@ -138,12 +185,14 @@
 
     const get = (path) => fetch(path, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) });
 
-    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [], tab = "rooms", marked = [], current = null, corner = null, blocked = [], detailsDrawn = null, changedSwitch = 0;
+    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [], tab = "rooms", marked = [], current = null, corner = null, blocked = [], detailsDrawn = null, changedSwitch = 0, view = "clean", mode = null, planned = [];
+    const kept = { clean: ["rooms", [], []], map: ["edit", [], []] };
 
-    function show(mode, detail, usable) {
-      byId("mode").textContent = mode;
+    function show(title, detail, usable) {
+      byId("mode").textContent = title;
       byId("detail").textContent = detail;
       for (const control of controls) control.disabled = !usable;
+      byId("problem").hidden = true;
       if (!usable) byId("battery").textContent = "";
     }
 
@@ -156,7 +205,7 @@
 
     // The robot's x axis points left on the vendor app's map.
     const place = ([x, y]) => [-x, y];
-    const roomName = (room) => /^(unnamed)?$/i.test(room.name) ? "Unnamed room" : room.name;
+    const roomName = (room) => /^(unnamed)?$/i.test(room.name) ? `Room ${room.id}` : room.name;
 
     const weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
     // Hours of use until the vendor app says to replace or clean it.
@@ -194,10 +243,10 @@
       for (const element of document.querySelectorAll(".room")) {
         const room = rooms.find(({ id }) => id === Number(element.dataset.id)), order = selected.indexOf(room.id) + 1;
         element.setAttribute("aria-checked", order > 0);
-        element.querySelector("text").textContent = order || (roomName(room) === "Unnamed room" ? "" : room.name);
+        element.querySelector("text").textContent = (tab === "rooms" && order) || roomName(room);
       }
-      const names = selected.map((id, i) => `${i + 1}. ${roomName(rooms.find((room) => room.id === id))}`);
-      const shown = current ? [...marked, current] : marked, flat = tab === "wall";
+      const names = selected.map((id, i) => `${tab === "rooms" ? `${i + 1}. ` : ""}${roomName(rooms.find((room) => room.id === id))}`);
+      const shown = current ? [...marked, current] : marked, flat = ["wall", "split"].includes(tab);
       byId("drawn").replaceChildren();
       for (const [x1, y1, x2, y2] of shown) {
         if (flat) svg("line", { x1, y1, x2, y2 }, byId("drawn"));
@@ -205,17 +254,50 @@
       }
       const meters = (length) => (Math.abs(length) / 1000).toFixed(1);
       const sizes = shown.map(([x1, y1, x2, y2]) => flat ? `${meters(Math.hypot(x2 - x1, y2 - y1))} m` : `${meters(x2 - x1)} × ${meters(y2 - y1)} m`).join(", ");
-      const hints = { rooms: "Tap rooms to clean only those, in that order.", zone: "Drag a rectangle over each area to clean.", forbid: "Drag a rectangle to keep the robot out. Tap a red one to remove it.", wall: "Drag a line the robot must not cross. Tap a red one to remove it." };
+      const hints = { rooms: "Tap rooms to clean only those, in that order.", edit: "Tap a room to change it, or two to join them.", zone: "Tap a spot, or drag over an area to clean.", forbid: "Drag over an area to keep the robot out. Tap a red one to remove it.", split: "Drag a line across a room to divide it.", wall: "Drag a line the robot must not cross. Tap a red one to remove it." };
       const chosen = rooms.filter((room) => !selected.length || selected.includes(room.id));
-      byId("map").classList.toggle("drawing", tab !== "rooms");
+      byId("map").classList.toggle("drawing", !["rooms", "edit"].includes(tab));
       for (const button of byId("tabs").children) button.setAttribute("aria-pressed", button.dataset.tab === tab);
-      byId("selection").textContent = sizes || (names.length ? `${names.join(", ")} (about ${Math.round(chosen.reduce((sum, room) => sum + size(room), 0))} m²)` : hints[tab]);
+      byId("selection").textContent = sizes || (names.length ? `${names.join(", ")} · ${Math.round(chosen.reduce((sum, room) => sum + size(room), 0))} m²` : hints[tab]);
       byId("clear").hidden = !selected.length && !marked.length;
-      byId("rename").hidden = selected.length !== 1;
-      byId("save").hidden = !marked.length || !["forbid", "wall"].includes(tab);
-      byId("save").textContent = flat ? "Save wall" : "Save no-go zone";
-      byId("planned").textContent = `Cleans ${selected.length ? "the rooms selected on the map" : "the whole home"}, ${passes === 2 ? "twice" : "once"}. Starts only while the robot is not busy.`;
+      const only = tab === "edit" && selected.length === 1 && rooms.find(({ id }) => id === selected[0]);
+      byId("room").hidden = !only;
+      if (only) byId("room-power").value = only.power ?? "";
+      byId("save").hidden = !marked.length || !["forbid", "wall", "split"].includes(tab);
+      byId("merge").hidden = tab !== "edit" || selected.length !== 2;
+      byId("save").textContent = tab === "split" ? "Divide room" : flat ? "Save wall" : "Save no-go zone";
       byId("start").textContent = tab === "zone" ? marked.length > 1 ? `Clean ${marked.length} zones` : "Clean zone" : !selected.length ? "Clean whole home" : selected.length === 1 ? "Clean 1 room" : `Clean ${selected.length} rooms`;
+    }
+
+    function showPlan() {
+      byId("plan-rooms").replaceChildren(...rooms.map((room) => {
+        const chip = button(roomName(room), () => { planned = planned.includes(room.id) ? planned.filter((id) => id !== room.id) : [...planned, room.id]; showPlan(); });
+        chip.setAttribute("aria-pressed", planned.includes(room.id));
+        return chip;
+      }));
+      byId("planned").textContent = `${planned.length ? "Cleans the chosen rooms in that order" : "No room chosen: cleans the whole home"}. Starts only while the robot is not busy.`;
+    }
+
+    // Only what makes sense now; all of it while the state is unknown.
+    function showActions() {
+      const docked = ["charge", "fullcharge"].includes(mode), cleaning = ["sweep", "reAppointClean"].includes(mode), paused = mode === "pause", known = mode in names;
+      document.body.classList.toggle("busy", cleaning || paused);
+      byId("start").hidden = cleaning || paused;
+      document.querySelector("[data-command=pause]").hidden = known && !cleaning && mode !== "backcharge";
+      document.querySelector("[data-command=continue]").hidden = known && !paused;
+      document.querySelector("[data-command=dock]").hidden = docked || mode === "backcharge";
+    }
+
+    function open(name) {
+      if (kept[view]) kept[view] = [tab, selected, marked];
+      document.body.dataset.view = view = name;
+      if (kept[view]) [tab, selected, marked] = kept[view];
+      for (const element of document.querySelectorAll("[data-views]")) element.hidden = !element.dataset.views.split(" ").includes(view);
+      byId("rooms").hidden ||= !rooms.length;
+      for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-current", button.dataset.view === view);
+      byId("result").textContent = "";
+      scrollTo(0, 0);
+      showSelection();
     }
 
     async function draw(version) {
@@ -223,7 +305,10 @@
       if (!answer.ok) return;
       const plan = await answer.json(), map = byId("map"), shapes = byId("shapes"), marks = byId("marks");
       rooms = plan.rooms.filter((room) => room.points.length > 2);
-      selected = selected.filter((id) => rooms.some((room) => room.id === id));
+      const there = (id) => rooms.some((room) => room.id === id);
+      selected = selected.filter(there);
+      planned = planned.filter(there);
+      for (const [, chosen] of Object.values(kept)) chosen.splice(0, Infinity, ...chosen.filter(there));
       shapes.replaceChildren();
       marks.replaceChildren();
       for (const room of rooms) {
@@ -248,13 +333,14 @@
         const [x, y] = place(plan.dock);
         svg("rect", { id: "dock", x: x - 200, y: y - 200, width: 400, height: 400, rx: 80 }, marks);
       }
-      byId("rooms").hidden = !rooms.length;
+      byId("rooms").hidden = !rooms.length || !kept[view];
       const xs = rooms.flatMap((room) => room.points.map((p) => -p[0])), ys = rooms.flatMap((room) => room.points.map((p) => p[1]));
       if (rooms.length) {
         const left = Math.min(...xs) - 200, top = Math.min(...ys) - 200;
         map.setAttribute("viewBox", `${left} ${top} ${Math.max(...xs) + 200 - left} ${Math.max(...ys) + 200 - top}`);
       }
       showSelection();
+      showPlan();
       drawn = version;
     }
 
@@ -332,7 +418,10 @@
     async function drawDetails(version) {
       const answer = await get("details");
       if (!answer.ok) return;
-      const { parts, history, messages, schedules } = await answer.json();
+      const { parts, history, messages, schedules, quiet } = await answer.json();
+      byId("quiet").hidden = !quiet;
+      byId("load").hidden = Boolean(quiet);
+      if (quiet && !byId("quiet").contains(document.activeElement)) { byId("quiet-on").checked = quiet.on; byId("quiet-start").value = quiet.start; byId("quiet-end").value = quiet.end; }
       list("parts", Object.entries(parts ?? {}).map(([name, seconds]) => {
         const [label, hours] = wornParts[name];
         return [`${label}: ${Math.max(0, Math.round(100 - seconds / 36 / hours))} %`, button("Reset", () => confirm(`${label}: replaced or cleaned? This sets it back to 100 %.`) && send(`Reset ${label}`, "reset", { part: name }))];
@@ -348,6 +437,8 @@
 
     function showStatus(state) {
       for (const box of document.querySelectorAll("[data-switch]")) if (Date.now() - changedSwitch > 10000 && box.dataset.switch in state.switches) box.checked = state.switches[box.dataset.switch];
+      byId("undo").hidden = !state.undo;
+      byId("undo").textContent = `Undo change to ${state.undo}`;
       const [area, seconds, count] = state.totals;
       byId("totals").textContent = [area !== null && `${area} m²`, seconds !== null && `${Math.round(seconds / 3600)} h`, count !== null && `${count} cleanings`].filter(Boolean).join(", ");
       byId("battery").textContent = state.battery === null ? "" : `Battery ${state.battery} %`;
@@ -385,11 +476,14 @@
           refusedIn = null;
         }
         if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
-        const age = state.age === null ? "The robot has not reported a state yet." : `Reported ${state.age < 90 ? state.age + " s" : Math.round(state.age / 60) + " min"} ago.`;
+        const age = state.age === null ? "The robot has not reported a state yet." : state.age < 120 ? "" : `Last report ${Math.round(state.age / 60)} min ago.`;
         const details = [age];
         if (["sweep", "reAppointClean", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(`${state.area ?? 0} m² in ${Math.round(state.seconds / 60)} min.`);
-        if (state.error !== null) details.unshift(`${problem(state.error)}.`);
         show(state.mode ? names[state.mode] ?? state.mode : "State unknown", details.join(" "), true);
+        byId("problem").textContent = state.error === null ? "" : `${problem(state.error)}.`;
+        byId("problem").hidden = state.error === null;
+        mode = state.mode;
+        showActions();
         if (state.map !== drawn) await draw(state.map);
         showStatus(state);
         if (state.details !== detailsDrawn) await drawDetails(state.details);
@@ -435,14 +529,34 @@
     byId("clear").addEventListener("click", () => { selected = []; marked = []; showSelection(); });
     for (const button of byId("tabs").children) button.addEventListener("click", () => { tab = button.dataset.tab; selected = []; marked = []; showSelection(); });
     byId("rename").addEventListener("click", async () => {
-      const room = rooms.find(({ id }) => id === selected[0]), name = prompt("Name of this room (only on this page):", roomName(room) === "Unnamed room" ? "" : room.name);
-      if (name !== null) await send("Name", "name", { id: room.id, name: name.slice(0, 30) });
+      const room = rooms.find(({ id }) => id === selected[0]), name = prompt("Name of this room:", roomName(room) === room.name ? room.name : "");
+      if (name !== null) await send("Name", "room", { ids: [room.id], name: name.slice(0, 30) });
     });
     const robotSide = ([x1, y1, x2, y2]) => [-x1, y1, -x2, y2];
+    byId("merge").addEventListener("click", async () => { if (await send("Join rooms", "merge", { ids: selected })) selected = []; showSelection(); });
+    byId("undo").addEventListener("click", () => send("Undo", "undo"));
+    byId("zoom").addEventListener("click", () => {
+      const big = byId("frame").classList.toggle("big"), frame = byId("frame");
+      byId("zoom").setAttribute("aria-pressed", big);
+      if (big) frame.scrollTo((frame.scrollWidth - frame.clientWidth) / 2, (frame.scrollHeight - frame.clientHeight) / 2);
+    });
+    byId("room-power").addEventListener("change", (event) => send("Suction in this room", "room", { ids: [selected[0]], power: event.target.value }));
+    for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => open(button.dataset.view));
+    byId("load").addEventListener("click", () => send("Quiet hours", "timers"));
+    byId("quiet-save").addEventListener("click", () => send("Quiet hours", "quiet", { on: byId("quiet-on").checked, start: byId("quiet-start").value, end: byId("quiet-end").value }));
     byId("save").addEventListener("click", async () => {
+      if (tab === "split") {
+        const [x1, y1, x2, y2] = marked[0], middle = [(x1 + x2) / 2, (y1 + y2) / 2], room = rooms.find((room) => inside(room.points.map(place), middle));
+        if (room) await send("Divide room", "split", { ids: [room.id], line: robotSide(marked[0]) });
+        else byId("result").textContent = "The line is not in a room.";
+        marked = [];
+        return showSelection();
+      }
       if (await send(byId("save").textContent, "forbid", { [tab === "wall" ? "walls" : "zones"]: marked.map(robotSide) })) marked = [];
       showSelection();
     });
+
+    const inside = (ring, [x, y]) => ring.reduce((odd, [x1, y1], i) => { const [x2, y2] = ring[(i + 1) % ring.length]; return (y1 > y) !== (y2 > y) && x < x1 + (y - y1) / (y2 - y1) * (x2 - x1) ? !odd : odd; }, false);
 
     function near(area, [x, y]) {
       const [[x1, y1], [x2, y2]] = area.points, xs = area.points.map((p) => p[0]), ys = area.points.map((p) => p[1]);
@@ -459,11 +573,14 @@
     }
 
     byId("map").addEventListener("pointerdown", (event) => {
-      if (tab === "rooms" || !event.isPrimary) return;
+      if (!byId("map").classList.contains("drawing")) return;
+      // A second finger moves the enlarged map instead.
+      if (!event.isPrimary) { corner = current = null; showSelection(); return; }
       byId("map").setPointerCapture(event.pointerId);
       corner = pointed(event);
     });
     byId("map").addEventListener("pointermove", (event) => {
+      if (!corner && event.isPrimary && event.buttons && byId("map").classList.contains("drawing")) byId("frame").scrollBy(-event.movementX, -event.movementY);
       if (!corner || !event.isPrimary) return;
       current = [...corner, ...pointed(event)];
       showSelection();
@@ -473,10 +590,11 @@
       const [x1, y1, x2, y2] = current ?? [0, 0, 0, 0], at = corner;
       corner = current = null;
       // The robot needs some room; a mere tap is no zone either.
-      const big = tab === "wall" ? Math.hypot(x2 - x1, y2 - y1) >= 300 : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)) >= 300;
+      const big = ["wall", "split"].includes(tab) ? Math.hypot(x2 - x1, y2 - y1) >= 300 : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)) >= 300;
       if (end === "pointerup" && big && marked.length < 10) marked.push([x1, y1, x2, y2]);
+      if (end === "pointerup" && !big && !current && tab === "zone" && Math.hypot(x2 - x1, y2 - y1) < 100) marked.push([at[0] - 750, at[1] - 750, at[0] + 750, at[1] + 750]);
       showSelection();
-      const hit = end === "pointerup" && !big && tab !== "zone" && blocked.find((area) => near(area, at));
+      const hit = end === "pointerup" && !big && ["forbid", "wall"].includes(tab) && blocked.find((area) => near(area, at));
       if (hit && confirm(hit.wall ? "Remove this wall?" : "Remove this no-go zone?")) send("Remove", "forbid", { remove: hit.id });
     });
     byId("start").addEventListener("click", () => {
@@ -491,7 +609,7 @@
       byId("days").append(day);
     });
     byId("plan").addEventListener("click", () => send("Schedule", "schedule", {
-      time: byId("time").value, days: [...byId("days").children].flatMap((day, i) => day.getAttribute("aria-pressed") === "true" ? [i] : []), ids: selected.length ? selected : null, passes,
+      time: byId("time").value, days: [...byId("days").children].flatMap((day, i) => day.getAttribute("aria-pressed") === "true" ? [i] : []), ids: planned.length ? planned : null, passes: byId("plan-twice").checked ? 2 : 1,
     }));
     for (const box of document.querySelectorAll("[data-switch]")) box.addEventListener("change", () => {
       changedSwitch = Date.now();
@@ -499,6 +617,7 @@
     });
     byId("restart").addEventListener("click", () => confirm("Restart the robot? It is away for about a minute.") && send("Restart", "restart"));
 
+    open("clean");
     refresh();
     setInterval(() => document.hidden || refresh(), 3000);
   </script>

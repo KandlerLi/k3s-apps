@@ -48,6 +48,8 @@ REFRESH = {"mainCmds": ["21014"], "cmds": [{"data": {}, "infoType": i} for i in 
 REFRESH_SECONDS = 45
 PARTS, RESET, ZONES, MESSAGE, TOTALS = "21015", "21016", "21003", "20003", "21009"
 PARTS_SECONDS = 600
+# The robot's own timers and its quiet hours, one list.
+TIMERS, SAVE_TIMERS = "21002", "21001"
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
 # The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
 SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
@@ -57,6 +59,7 @@ ZONES_MAX, KEPT = 10, 50
 HOME = zoneinfo.ZoneInfo("Europe/Berlin")
 # How many minutes late a schedule may still start.
 LATE = 5
+CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 # How long the robot may take to ask for the rooms of a cleaning that we started.
 ROOMS_SECONDS = 60
 # Only reports the state that the app shows, up to half a minute late.
@@ -189,6 +192,60 @@ def form_fields(body, boundary):
     return fields
 
 
+def doubled_area(ring):
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))
+
+
+def split_ring(ring, line):
+    """Cuts a room along a line that enters and leaves it once. Returns both parts."""
+    (x1, y1), (x2, y2) = line[:2], line[2:]
+    side = lambda p: (x2 - x1) * (p[1] - y1) - (y2 - y1) * (p[0] - x1)  # noqa: E731
+    parts, now, cuts = ([], []), 0, 0
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        parts[now].append(a)
+        if (side(a) > 0) == (side(b) > 0):
+            continue
+        share = side(a) / (side(a) - side(b))
+        cut = [round(a[0] + share * (b[0] - a[0])), round(a[1] + share * (b[1] - a[1]))]
+        along = ((cut[0] - x1) * (x2 - x1) + (cut[1] - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2)
+        if 0 <= along <= 1:
+            parts[now].append(cut)
+            now, cuts = 1 - now, cuts + 1
+            parts[now].append(cut)
+    if cuts != 2 or any(abs(doubled_area(part)) < 2 * ZONE_MIN**2 for part in parts):
+        raise ValueError("the line must cross the room from one side to the other")
+    return parts
+
+
+def merge_rings(first, second):
+    """One outline around two rooms that share a border."""
+    pieces = set()
+    for ring, other in ((first, second), (second, first)):
+        ring = ring if doubled_area(ring) > 0 else ring[::-1]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            # Cut where a corner of the other room touches, so that shared pieces are equal.
+            on = [p for p in other if (b[0] - a[0]) * (p[1] - a[1]) == (b[1] - a[1]) * (p[0] - a[0])
+                  and min(a[0], b[0]) <= p[0] <= max(a[0], b[0]) and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])]
+            stops = sorted({tuple(p) for p in (a, b, *on)}, key=lambda p: math.dist(a, p))
+            for start, end in zip(stops, stops[1:]):
+                # Both outlines run the same way around, so a shared piece shows up once in each direction.
+                if (end, start) in pieces:
+                    pieces.remove((end, start))
+                else:
+                    pieces.add((start, end))
+    edges = dict(pieces)
+    if not edges or len(edges) != len(pieces):
+        raise ValueError("these two rooms can't be joined")
+    start = min(edges)
+    ring, at = [], start
+    while at in edges:
+        ring.append(list(at))
+        at = edges.pop(at)
+    if at != start or edges or abs(doubled_area(ring)) != abs(doubled_area(first)) + abs(doubled_area(second)):
+        raise ValueError("these two rooms don't share a border")
+    return ring
+
+
 def frame(kind, header):
     return b"\0\5" + kind.to_bytes(2) + len(header).to_bytes(2) + header
 
@@ -240,6 +297,8 @@ class Robot:
         # When the map was last reported, and the worn parts asked for. What the page shows besides map and status.
         self.map_seen, self.parts_asked, self.parts, self.details_version = 0, 0, None, 1
         self.asked_parts, self.clock = set(), None
+        # What the map's rooms or no-go zones were before our last change: infoType, map, list. And the robot's timers, when.
+        self.before, self.timers = None, (None, 0)
         # Kept on the volume: names for rooms, schedules, past cleanings, the robot's messages.
         self.names, self.schedules, self.history, self.messages = {}, [], [], []
         try:
@@ -340,8 +399,8 @@ class Robot:
         if (method, path) == ("GET", "/details"):
             return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        own = ("name", "schedule", "unschedule")
-        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset"):
+        own = ("schedule", "unschedule")
+        if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
@@ -376,6 +435,7 @@ class Robot:
             "run": self.run,
             "trail": len(self.trail),
             "details": self.details_version,
+            "undo": {ROOMS: "rooms", ZONES: "no-go zones"}[self.before[0]] if self.before and self.before[1] == (self.map or {}).get("mapId") else None,
             "switches": {name: bool(self.status[key]) for name, (key, _) in SWITCHES.items() if type(self.status.get(key)) is int},
             "totals": [number("allArea"), number("allTime"), number("counts")],
         }
@@ -383,6 +443,7 @@ class Robot:
     def details(self):
         return {
             "parts": self.parts,
+            "quiet": self.quiet_hours(),
             "history": self.history[::-1],
             "messages": self.messages[::-1],
             "schedules": [{k: v for k, v in entry.items() if k != "last"} for entry in self.schedules],
@@ -390,22 +451,14 @@ class Robot:
 
     def remember(self, name, choice):
         """The page's own choices, which the robot never hears of. ValueError if they make no sense."""
-        if name == "name":
-            text = choice.get("name")
-            if choice.get("id") not in {room["id"] for room in self.known_rooms()} or not isinstance(text, str) or len(text) > 30:
-                raise ValueError("unknown room or too long a name")
-            self.names.pop(self.room_key(choice["id"]), None)
-            if text.strip():
-                self.names[self.room_key(choice["id"])] = text.strip()
-            self.map_version += 1
-        elif name == "unschedule":
+        if name == "unschedule":
             left = [entry for entry in self.schedules if entry["id"] != choice.get("id")]
             if len(left) == len(self.schedules):
                 raise ValueError("unknown schedule")
             self.schedules = left
         else:
             at, days, ids = choice.get("time"), choice.get("days"), choice.get("ids")
-            if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+            if not isinstance(at, str) or not re.fullmatch(CLOCK, at):
                 raise ValueError("the time is HH:MM")
             if not isinstance(days, list) or not days or any(type(d) is not int or not 0 <= d <= 6 for d in days):
                 raise ValueError("choose at least one day")
@@ -432,7 +485,7 @@ class Robot:
         plan = self.map or {}
         return {
             "rooms": [
-                {"id": room["id"], "name": self.names.get(self.room_key(room["id"])) or room_name(room.get("name")), "points": points(room.get("vertexs"))}
+                {"id": room["id"], "name": self.names.get(self.room_key(room["id"])) or room_name(room.get("name")), "points": points(room.get("vertexs")), "power": room.get("windMode") or None}
                 for room in self.known_rooms()
             ],
             # The list also holds the rectangle of the last zone cleaning. A virtual wall is two points, filled up with zeros.
@@ -473,6 +526,14 @@ class Robot:
             return RESET, {choice["part"]: 0}
         if name == "forbid":
             return BATCH, self.new_forbidden(choice)
+        if name in ("room", "split", "merge"):
+            return ROOMS, self.edit_rooms(name, choice)
+        if name == "undo":
+            return self.undo()
+        if name == "timers":
+            return TIMERS, {}
+        if name == "quiet":
+            return SAVE_TIMERS, self.new_quiet_hours(choice)
         passes = choice.get("passes", 1)
         if type(passes) is not int or passes not in (1, 2):
             raise ValueError("one or two passes")
@@ -545,22 +606,24 @@ class Robot:
         zones, walls = self.rectangles(choice.get("zones", [])), self.rectangles(choice.get("walls", []), flat=True)
         if not self.map or type(self.map.get("mapId")) is not int or time.time() - self.map_seen > MAP_FRESH:
             raise ValueError("no fresh map, try again in a minute")
-        # The others go back as the robot reported them.
-        kept = [{k: v for k, v in a.items() if k != "mapId"} for a in self.forbidden()]
-        for a in kept:
-            if a["active"] == "line":
-                a["vertexs"] = a["vertexs"][:2]
+        # The others go back as the robot reported them, walls without the zeros it fills them up with.
+        old = [{k: v[:2] if k == "vertexs" and a["active"] == "line" else v for k, v in a.items() if k != "mapId"} for a in self.forbidden()]
+        kept = list(old)
         if "remove" in choice:
             if type(choice["remove"]) is not int or choice["remove"] not in [a.get("id") for a in kept]:
                 raise ValueError("unknown no-go zone")
             kept = [a for a in kept if a.get("id") != choice["remove"]]
         elif not zones and not walls:
             raise ValueError("nothing to change")
+        self.before = ZONES, self.map["mapId"], old
         number, tag = self.free_number(), next((a["tag"] for a in self.forbidden() if a.get("tag")), "forever")
         new = [("forbid", f"rect{n}", [[r, t], [l, t], [l, b], [r, b]]) for n, (l, t, r, b) in enumerate(zones, number)]
         new += [("line", f"LineForbid{n}", [[a, b], [c, d]]) for n, (a, b, c, d) in enumerate(walls, number + len(zones))]
         for n, (active, name, corners) in enumerate(new, number):
             kept.append({"active": active, "forbidType": "all", "id": n, "tag": tag, "name": name, "mode": "default", "relativeRoom": -1, "vertexs": corners})
+        return self.all_forbidden(kept)
+
+    def all_forbidden(self, kept):
         return {
             "cmds": [
                 {"infoType": ZONES, "data": {"mapId": self.map["mapId"], "value": kept}},
@@ -568,6 +631,81 @@ class Robot:
             ],
             "mainCmds": [""],
         }
+
+    def save_rooms(self, rooms):
+        """Changes the map's rooms: like a room cleaning, the robot then asks the cloud for them."""
+        # It would stop a running cleaning.
+        if self.mode not in DOCKED:
+            raise ValueError("only while the robot is on its dock")
+        clean_id = self.map.get("cleanId") or self.map.get("cleanId2")
+        if not isinstance(clean_id, str) or type(self.map.get("mapId")) is not int:
+            raise ValueError("the map has no cleaning ID")
+        self.rooms = clean_id, {**self.map["smartArea"], "value": rooms, "activeIds": []}, time.time()
+        return {"cleanid": clean_id, "cmd": "", "mapId": self.map["mapId"], "mapUrl": ""}
+
+    def edit_rooms(self, name, choice):
+        ids = choice.get("ids")
+        rooms = {room["id"]: room for room in self.known_rooms()}
+        if not isinstance(ids, list) or len(ids) != (2 if name == "merge" else 1) or any(type(i) is not int or i not in rooms for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("unknown rooms")
+        if time.time() - self.map_seen > MAP_FRESH:
+            raise ValueError("no fresh map, try again in a minute")
+        room = dict(rooms[ids[0]])
+        changed = [room]
+        if name == "room":
+            if "name" in choice:
+                text = choice["name"]
+                if not isinstance(text, str) or not 1 <= len(text.strip()) <= 30 or not text.isprintable():
+                    raise ValueError("a name has 1 to 30 characters")
+                room["name"] = base64.b64encode(text.strip().encode()).decode()
+            if "power" in choice:
+                if choice["power"] not in ("", "quiet", "auto", "strong", "max"):
+                    raise ValueError("unknown suction power")
+                room["windMode"] = choice["power"]
+        elif name == "split":
+            line = self.rectangle(choice.get("line"), flat=True)
+            room["vertexs"], other = split_ring(points(room.get("vertexs")), line)
+            changed.append({**room, "id": max(rooms) + 1, "vertexs": other})
+        else:
+            room["vertexs"] = merge_rings(points(room.get("vertexs")), points(rooms[ids[1]].get("vertexs")))
+        before = ROOMS, self.map.get("mapId"), list(rooms.values())
+        new = [r for old in rooms.values() for r in (changed if old["id"] == ids[0] else [] if old["id"] in ids else [old])]
+        data = self.save_rooms(new)
+        self.before = before
+        # A name that only this page knew gives way to the robot's.
+        if "name" in choice:
+            self.names.pop(self.room_key(ids[0]), None)
+        return data
+
+    def undo(self):
+        if not self.before or self.before[1] != (self.map or {}).get("mapId"):
+            raise ValueError("nothing to undo")
+        info, _, old = self.before
+        self.before = None
+        return (ROOMS, self.save_rooms(old)) if info == ROOMS else (BATCH, self.all_forbidden(old))
+
+    def quiet_hours(self):
+        """The robot's quiet hours, or None until the page has asked for them."""
+        if not self.timers[0]:
+            return None
+        entry = next((e for e in self.timers[0]["value"] if isinstance(e, dict) and e.get("active") is False), {})
+        clock = lambda s: f"{s // 3600 % 24:02}:{s // 60 % 60:02}" if type(s) is int else "22:00"  # noqa: E731
+        return {"on": entry.get("unlock") is True, "start": clock(entry.get("startTime")), "end": clock(entry.get("endTime")),
+                "timers": sum(isinstance(e, dict) and e.get("active") is True for e in self.timers[0]["value"])}
+
+    def new_quiet_hours(self, choice):
+        """Saves the whole list, since the quiet hours are an entry among the timers of the vendor app."""
+        known, seen = self.timers
+        if not known or time.time() - seen > MAP_FRESH:
+            raise ValueError("load them from the robot first")
+        times = [choice.get("start"), choice.get("end")]
+        if type(choice.get("on")) is not bool or times[0] == times[1] or any(not isinstance(t, str) or not re.fullmatch(CLOCK, t) for t in times):
+            raise ValueError("two different times as HH:MM")
+        start, end = (int(t[:2]) * 3600 + int(t[3:]) * 60 for t in times)
+        old = next((e for e in known["value"] if isinstance(e, dict) and e.get("active") is False), {"active": False, "period": list(range(7))})
+        others = [e for e in known["value"] if e is not old]
+        zone = known.get("timeZone", datetime.datetime.now(HOME).utcoffset().total_seconds() / 3600)
+        return {"timeZone": zone, "appendMode": True, "value": [*others, {**old, "startTime": start, "endTime": end, "unlock": choice["on"]}]}
 
     def choose_rooms(self, flow):
         """Puts our rooms into the cloud's answer if the robot asks for the cleaning that we started."""
@@ -586,7 +724,7 @@ class Robot:
         answer.update(errno=0, errmsg="", data={**data, "areaSetting": json.dumps(self.rooms[1], separators=(",", ":"))})
         flow.response.status_code = 200
         flow.response.text = json.dumps(answer, separators=(",", ":"))
-        say(f"area setting: answered with our {len(self.rooms[1]['activeIds'])} rooms")
+        say(f"area setting: answered with ours, {len(self.rooms[1]['activeIds'])} rooms to clean")
 
     def refresh(self):
         """Asks the robot for news, while a page is open or it is on its way."""
@@ -618,6 +756,8 @@ class Robot:
             parts = {name: data[name] for name in PART_NAMES if type(data.get(name)) is int}
             if parts and parts != self.parts:
                 self.parts, self.details_version = parts, self.details_version + 1
+        elif info == TIMERS and isinstance(data.get("value"), list):
+            self.timers, self.details_version = (data, time.time()), self.details_version + 1
         elif info == TOTALS:
             self.status["counts"] = data.get("counts")
         elif info == MESSAGE:
@@ -878,7 +1018,7 @@ class Robot:
         # Shows soon whether it worked.
         if name == "reset":
             self.parts_asked = 0
-        if name == "forbid":
+        if name in ("forbid", "room", "split", "merge", "undo"):
             self.refreshed = 0
         self.transmit(info, data)
         return True
@@ -1149,13 +1289,59 @@ def demo():
             assert robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0] == 400
         assert not injected
 
-        # Names stay here and belong to a map.
+        # Cutting and joining rooms, with an L-shaped one and a border that is only partly shared.
+        ell = [[0, 0], [2000, 0], [2000, 1000], [1000, 1000], [1000, 2000], [0, 2000]]
+        a, b = split_ring(ell, [1010, -50, 1010, 1050])
+        assert sorted(abs(doubled_area(p)) for p in (a, b)) == [1_980_000, 4_020_000]
+        low, high = split_ring(ell, [-50, 1500, 1050, 1500])
+        assert abs(doubled_area(low)) + abs(doubled_area(high)) == abs(doubled_area(ell))
+        for line in ([1000, -50, 1000, 500], [-50, -50, -50, 3000], [-50, 10, 2050, 10]):
+            try:
+                split_ring(ell, line)
+                raise AssertionError(line)
+            except ValueError:
+                pass
+        for one, two in ((a, b), (b, a[::-1]), (low, high), (ell, [[2000, 200], [2500, 200], [2500, 700], [2000, 700]])):
+            assert abs(doubled_area(merge_rings(one, two))) == abs(doubled_area(one)) + abs(doubled_area(two))
+        for apart in ([[3000, 0], [4000, 0], [4000, 1000]], [[2000, 1000], [3000, 1000], [3000, 2000], [2000, 2000]]):
+            try:
+                merge_rings(ell, apart)
+                raise AssertionError(apart)
+            except ValueError:
+                pass
+
+        # An edit sends all rooms, changes only the chosen one, and can be taken back.
+        plain = robot.map["smartArea"]["value"]
+        edit = robot.command_for("room", {"ids": [6], "name": " Büro ", "power": "quiet"})
+        assert edit == ("26100", {"cleanid": "SECRET-7", "cmd": "", "mapId": 3, "mapUrl": ""})
+        setting = robot.rooms[1]
+        assert setting["value"][:2] == plain[:2] and room_name(setting["value"][2]["name"]) == "Büro" and setting["value"][2]["windMode"] == "quiet"
+        assert setting["activeIds"] == [] and state()["undo"] == "rooms"
+        injected.clear()
+        robot.command_for("undo", {})
+        assert robot.rooms[1]["value"] == plain and robot.before is None
+        for name, choice in (("room", {"ids": [6], "name": ""}), ("room", {"ids": [7], "name": "x"}), ("room", {"ids": [6], "power": "x"}), ("split", {"ids": [6]}),
+                             ("split", {"ids": [6], "line": [0, 0, 0, 400]}), ("merge", {"ids": [6]}), ("merge", {"ids": [6, 6]}), ("undo", {}), ("quiet", {"on": True})):
+            assert robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))[0] == 400, (name, choice)
+        mode, robot.mode = robot.mode, "sweep"
+        assert robot.page("POST", "/command/room", "same-origin", '{"ids": [6], "name": "x"}')[0] == 400
+        robot.mode = mode
+        robot.command_for("forbid", {"remove": 0})
+        info, back = robot.command_for("undo", {})
+        assert info == "30000" and [a["id"] for a in back["cmds"][0]["data"]["value"]] == [0, 4]
+        assert [len(a["vertexs"]) for a in back["cmds"][0]["data"]["value"] if a["active"] == "line"] == [2]
+
+        # Quiet hours keep the vendor app's timers.
+        timer = {"active": True, "unlock": True, "startTime": 1, "odd": [1]}
+        robot.learn({"infoType": 21002, "data": {"timeZone": 1.0, "value": [timer, {"active": False, "unlock": False, "startTime": 79200, "endTime": 28800}]}})
+        assert robot.quiet_hours() == {"on": False, "start": "22:00", "end": "08:00", "timers": 1}
+        saved = robot.command_for("quiet", {"on": True, "start": "21:30", "end": "07:00"})[1]
+        assert saved["value"] == [timer, {"active": False, "unlock": True, "startTime": 77400, "endTime": 25200}] and saved["timeZone"] == 1.0
+        assert not injected
+
         def own(command, /, **choice):
             return robot.page("POST", f"/command/{command}", "same-origin", json.dumps(choice))[0]
 
-        assert own("name", id=6, name=" Büro ") == 200 and robot.floor_plan()["rooms"][2]["name"] == "Büro"
-        assert own("name", id=6, name="") == 200 and robot.floor_plan()["rooms"][2]["name"] == ""
-        assert own("name", id=7, name="x") == 400 and own("name", id=6, name="x" * 31) == 400
 
         # Schedules: on their days, up to five minutes late, once a day, not while it is busy.
         for choice in ({"time": "25:00", "days": [0]}, {"time": "09:00", "days": []}, {"time": "09:00", "days": [7]}, {"time": "09:00", "days": [0], "ids": [99]}):
@@ -1219,7 +1405,7 @@ def demo():
         batch = {"infoType": 30000, "data": {"cmds": [None, {"infoType": 20001, "data": status}]}}
         robot.report("/clean/cmd/response", "data=" + json.dumps(batch))
         assert {**state(), "age": 0, "map": 0, "details": 0} == {
-            "details": 0, "switches": {}, "totals": [None, None, None],
+            "undo": None, "details": 0, "switches": {}, "totals": [None, None, None],
             "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
             "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0, "walls": 2, "run": robot.run, "trail": len(robot.trail),
         }
