@@ -22,6 +22,8 @@ PING, PONG, COMMAND, ACK = 0, 1, 3, 4
 PRODUCT = 60008
 # The app asks for the map every second or two while it is open.
 MAP_POLL = "21011"
+# The shortest side of a zone, in millimeters.
+ZONE_MIN = 300
 # The control page's commands without a choice: infoType and data.
 COMMANDS = {
     "pause": ("21017", {"cmd": "pause"}),
@@ -251,7 +253,7 @@ class Robot:
         if method == "GET" and (start := re.fullmatch(r"/trail/(\d{1,7})", path)):
             return 200, "application/json", json.dumps({"run": self.run, "points": self.trail[int(start[1]) :]})
         name = path.removeprefix("/command/")
-        if method != "POST" or name not in (*COMMANDS, "start", "rooms", "power", "volume"):
+        if method != "POST" or name not in (*COMMANDS, "start", "rooms", "zone", "power", "volume"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
         if site != "same-origin":
@@ -290,7 +292,12 @@ class Robot:
                 {"id": room["id"], "name": room_name(room.get("name")), "points": points(room.get("vertexs"))}
                 for room in self.known_rooms()
             ],
-            "blocked": [points(a.get("vertexs")) for a in plan.get("area") or [] if isinstance(a, dict)],
+            # The list also holds the rectangle of the last zone cleaning. A virtual wall is two points, filled up with zeros.
+            "blocked": [
+                points(a.get("vertexs"))[: 2 if a["active"] == "line" else None]
+                for a in plan.get("area") or []
+                if isinstance(a, dict) and a.get("active") in ("forbid", "line")
+            ],
             "dock": next(iter(points([plan.get("chargeHandlePos")])), None),
         }
 
@@ -315,6 +322,8 @@ class Robot:
             raise ValueError("one or two passes")
         if name == "start":
             return START, {"mode": "smartClean", "globalCleanTimes": passes}
+        if name == "zone":
+            return BATCH, self.zone_cleaning(choice.get("corners"), passes)
         ids = choice.get("ids")
         known = {room["id"] for room in self.known_rooms()}
         if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in known for i in ids) or len(set(ids)) != len(ids):
@@ -327,6 +336,37 @@ class Robot:
         setting = {**self.map["smartArea"], "value": rooms, "activeIds": ids, "autoOrder": False, "cleanTimes": passes}
         self.rooms = clean_id, setting, time.time()
         return ROOMS, {"cleanid": clean_id, "cmd": "start", "mapId": 0, "mapUrl": ""}
+
+    def zone_cleaning(self, corners, passes):
+        """What the vendor app sends for one rectangle. It leaves the stored no-go zones (21003) alone."""
+        if not isinstance(corners, list) or len(corners) != 4 or any(type(n) is not int for n in corners):
+            raise ValueError("a zone is two corners: x, y, x, y")
+        if not self.walls or not self.map or type(self.map.get("mapId")) is not int:
+            raise ValueError("no map yet")
+        (left, right), (top, bottom) = sorted(corners[::2]), sorted(corners[1::2])
+        edges = [(self.walls[start] * 1000, (self.walls[start] + self.walls[size] * self.walls["cell"]) * 1000)
+                 for start, size in (("left", "width"), ("top", "height"))]
+        if min(right - left, bottom - top) < ZONE_MIN:
+            raise ValueError("the zone is too small")
+        if left < edges[0][0] or right > edges[0][1] or top < edges[1][0] or bottom > edges[1][1]:
+            raise ValueError("the zone is outside the map")
+        used = [a["id"] for a in self.map.get("area") or [] if isinstance(a, dict) and type(a.get("id")) is int]
+        number = max(used, default=-1) + 1
+        area = {
+            "vertexs": [[right, top], [left, top], [left, bottom], [right, bottom]],
+            "active": "depth" if passes == 2 else "normal",
+            "name": f"rect{number}",
+            "tag": "",
+            "id": number,
+            "mode": "default",
+        }
+        return {
+            "cmds": [
+                {"infoType": "21023", "data": {"mapId": self.map["mapId"], "cleanId": [-2], "extraAreas": [area]}},
+                {"infoType": START, "data": {"mode": "reAppointClean"}},
+            ],
+            "mainCmds": [START],
+        }
 
     def choose_rooms(self, flow):
         """Puts our rooms into the cloud's answer if the robot asks for the cleaning that we started."""
@@ -395,7 +435,7 @@ class Robot:
             if walls != self.walls:
                 self.walls, self.walls_version = walls, self.walls_version + 1
         if isinstance(data.get("smartArea"), dict):
-            kept = {k: data.get(k) for k in ("cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
+            kept = {k: data.get(k) for k in ("mapId", "cleanId", "cleanId2", "smartArea", "area", "chargeHandlePos")}
             if kept != self.map:
                 self.map, self.map_version = kept, self.map_version + 1
 
@@ -406,9 +446,14 @@ class Robot:
         except (KeyError, ValueError):
             data = None
         info = str(data.get("infoType")) if isinstance(data, dict) else None
-        if path == "/clean/cmd/response" and info == self.asked:
+        # A batch is answered as a whole. Our own refresh is one too, so only the answer with a start in it counts.
+        parts = [data, *(p for p in inner(data).get("cmds") or [] if isinstance(p, dict))]
+        answered = info == self.asked and (info != BATCH or any(str(p.get("infoType")) == START for p in parts) or inner(data).get("code"))
+        if path == "/clean/cmd/response" and answered:
             # No code or 0 if the robot does it.
-            code = inner(data).get("code") or None
+            code = next((c for p in parts if (c := inner(p).get("code"))), None)
+            if info == BATCH:
+                say(f"reply to the zone: {json.dumps(shape(data))[:600]}")
             say(f"reply to own command: {info} {'done' if code is None else f'refused, code {shape(code)}'}")
             self.asked, self.refused = None, code if isinstance(code, int) else None
         elif (path, info) not in self.seen and len(self.seen) < 30:
@@ -663,14 +708,17 @@ def demo():
         assert (again.key, again.servers, again.sn) == (key, ["8.8.8.8"], "SECRET")
 
         # An invented home; the robot sends it like this.
-        home = {"cleanId": "SECRET-7", "area": [{"vertexs": [[0, 0], [9, 0], [9, 9]], "mode": "default"}], "chargeHandlePos": [1, 2], "map": "x"}
+        home = {"cleanId": "SECRET-7", "mapId": 3, "area": [
+            {"id": 0, "active": "forbid", "vertexs": [[0, 0], [9, 0], [9, 9]], "mode": "default"},
+            {"id": 1, "active": "normal", "vertexs": [[1, 1], [2, 1], [2, 2]]},
+            {"id": 4, "active": "line", "vertexs": [[1, 1], [5, 1], [0, 0], [0, 0]]}], "chargeHandlePos": [1, 2], "map": "x"}
         home["smartArea"] = {"mapId": 3, "activeIds": [5], "value": [
             {"id": i, "name": base64.b64encode(n.encode()).decode(), "vertexs": [[0, 0], [5, 0], [5, 5]], "cleanTimes": 0}
             for i, n in ((4, "Küche"), (5, "Flur"), (6, ""))]}
         robot.report("/clean/dev/event", "data=" + quote(json.dumps({"infoType": 20002, "data": home})))
         plan = json.loads(robot.page("GET", "/map", None)[2])
         assert [(r["id"], r["name"]) for r in plan["rooms"]] == [(4, "Küche"), (5, "Flur"), (6, "")]
-        assert plan["blocked"] == [[[0, 0], [9, 0], [9, 9]]] and plan["dock"] == [1, 2] and "SECRET" not in json.dumps(plan)
+        assert plan["blocked"] == [[[0, 0], [9, 0], [9, 9]], [[1, 1], [5, 1]]] and plan["dock"] == [1, 2] and "SECRET" not in json.dumps(plan)
 
         # Between two cloud commands it leaves at once, and only its own acknowledgement is held back.
         for name, choice, info, data in (
@@ -766,6 +814,32 @@ def demo():
         robot.learn({"infoType": 20002, "data": {**grid, "width": 1 << 40}})
         assert json.loads(robot.page("GET", "/walls", None)[2])["grid"] == "A+B=" and state()["walls"] == 1 and state()["map"] == 1
         robot.refreshed = time.time() + 999
+
+        # A zone: the vendor app's command for one rectangle, with a number that no zone on the map has.
+        def zone(corners, passes=1):
+            return robot.page("POST", "/command/zone", "same-origin", json.dumps({"corners": corners, "passes": passes}))[0]
+
+        assert zone([0, 0, 900, 900]) == 400
+        robot.learn({"infoType": 20002, "data": {**grid, "width": 100, "height": 100}})
+        assert zone([0, 2000, -1000, 500], 2) == 200
+        ((_, ack, body),) = frames(bytearray(injected.pop()))
+        relay(True, frame(ACK, ack))
+        sent = decrypt(key, json.loads(body[16:])["data"])
+        batch = json.loads(sent["data"])
+        assert sent["infoType"] == "30000" and batch["mainCmds"] == ["21005"] and [c["infoType"] for c in batch["cmds"]] == ["21023", "21005"]
+        enabled = batch["cmds"][0]["data"]
+        assert enabled["mapId"] == 3 and enabled["cleanId"] == [-2] and enabled["extraAreas"] == [{
+            "vertexs": [[0, 500], [-1000, 500], [-1000, 2000], [0, 2000]], "active": "depth", "name": "rect5", "tag": "", "id": 5, "mode": "default"}]
+        for odd in (None, [], [0, 0, 1000], [0, 0, 1000, "9"], [0, 0, 1000, 1e3], [0, 0, 1000, 299], [0, 0, 9000, 1000], [0, -9, 1000, 1000]):
+            assert zone(odd) == 400, odd
+        # The answer to our refresh is a batch too, and not the zone's.
+        for answer, asked_still, refused in (
+            ({"cmds": [{"infoType": 20001, "data": {"mode": "charge"}}]}, True, None),
+            ({"cmds": [{"infoType": 21023, "data": {}}, {"infoType": 21005, "data": {"code": -3}}]}, False, -3),
+        ):
+            robot.report("/clean/cmd/response", "data=" + json.dumps({"infoType": 30000, "data": answer}))
+            assert (robot.asked == "30000", robot.refused) == (asked_still, refused)
+        robot.status, robot.mode, robot.own_report, robot.refused = {}, None, False, None
         robot.set_mode("charge", False)
         robot.report("/clean/dev/event", 'sn=SECRET&data={"infoType":"20001","data":"{\\"mode\\":\\"sweep\\"}"}')
         robot.set_mode("charge", False)
@@ -775,7 +849,7 @@ def demo():
         robot.report("/clean/cmd/response", "data=" + json.dumps(batch))
         assert {**state(), "age": 0, "map": 0} == {
             "mode": "pause", "age": 0, "refused": None, "missing": [], "battery": 80, "area": 2, "seconds": 90,
-            "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0, "walls": 1, "run": 9, "trail": 0,
+            "power": "auto", "volume": 3, "error": None, "position": [7, 8], "map": 0, "walls": 2, "run": 9, "trail": 0,
         }
         robot.report("/clean/dev/event", 'data={"infoType":20001,"data":{"mode":"sweep","errorState":[12]}}')
         assert state()["error"] == 12

@@ -30,7 +30,11 @@
     .room[aria-checked=true] polygon { fill-opacity: .75; }
     .room text { fill: var(--fg); font-size: 340px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
     .room[aria-checked=true] text { fill: var(--bg); font-weight: 700; }
-    .blocked { fill: #d33; fill-opacity: .4; pointer-events: none; }
+    .blocked { fill: #d33; fill-opacity: .4; stroke: #d33; stroke-width: 40; pointer-events: none; }
+    #zone { fill: var(--accent); fill-opacity: .35; stroke: var(--accent); stroke-width: 50; pointer-events: none; }
+    /* Or dragging would scroll the page on a phone. */
+    #map.drawing { touch-action: none; cursor: crosshair; }
+    .drawing .room { pointer-events: none; }
     #walls { pointer-events: none; }
     #trail { fill: none; stroke: var(--fg); stroke-opacity: .45; stroke-width: 50; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
     #dock { fill: #2a9d6f; pointer-events: none; }
@@ -39,11 +43,12 @@
     .choice button { min-height: 2.75rem; padding: 0 .8rem; border-radius: 0; margin-left: -1px; font-weight: 400; }
     .choice button:first-child { border-radius: .75rem 0 0 .75rem; }
     .choice button:last-child { border-radius: 0 .75rem .75rem 0; }
-    .choice button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+    .choice button[aria-pressed=true], #draw[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+    #selection { margin-bottom: .75rem; }
     #power { flex: 1 1 16rem; }
     #power button { flex: 1 1 auto; padding: 0 .4rem; }
     input[type=range] { flex: 1; min-width: 0; min-height: 2.75rem; accent-color: var(--accent); }
-    .small { min-height: 2.75rem; padding: 0 1rem; }
+    .small { white-space: nowrap; min-height: 2.75rem; padding: 0 1rem; }
     [hidden] { display: none !important; }
     .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
     button { min-height: 4rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: .75rem; cursor: pointer; }
@@ -60,9 +65,10 @@
     </section>
     <section id="rooms" hidden>
       <svg id="map" role="group" aria-label="Rooms">
-        <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><circle id="robot" r="170" visibility="hidden"/>
+        <g id="shapes"></g><image id="walls"/><polyline id="trail"/><g id="marks"></g><rect id="zone" visibility="hidden"/><circle id="robot" r="170" visibility="hidden"/>
       </svg>
-      <div class="row"><p id="selection"></p><button class="small" id="clear" hidden>Clear</button></div>
+      <p id="selection"></p>
+      <div class="row"><button class="small" id="draw" aria-pressed="false">Draw zone</button><button class="small" id="clear" hidden>Clear</button></div>
     </section>
     <div class="buttons">
       <button class="needs-robot" id="start" disabled>Clean whole home</button>
@@ -82,13 +88,13 @@
     </section>
   </main>
   <script>
-    const names = { sweep: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
+    const names = { sweep: "Cleaning", reAppointClean: "Cleaning", pause: "Paused", backcharge: "Returning to dock", charge: "Charging", fullcharge: "Charged" };
     const byId = (id) => document.getElementById(id);
     const controls = [...document.querySelectorAll(".needs-robot")];
 
     const get = (path) => fetch(path, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) });
 
-    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [];
+    let last = "", refusedIn = null, drawn = null, rooms = [], selected = [], passes = 1, changedVolume = 0, wallsDrawn = 0, run = null, trail = [], drawing = false, zone = null, corner = null;
 
     function show(mode, detail, usable) {
       byId("mode").textContent = mode;
@@ -120,9 +126,14 @@
         element.querySelector("text").textContent = order || (roomName(room) === "Unnamed room" ? "" : room.name);
       }
       const names = selected.map((id, i) => `${i + 1}. ${roomName(rooms.find((room) => room.id === id))}`);
-      byId("selection").textContent = names.join(", ") || "Tap rooms to clean only those, in that order.";
-      byId("clear").hidden = !selected.length;
-      byId("start").textContent = !selected.length ? "Clean whole home" : selected.length === 1 ? "Clean 1 room" : `Clean ${selected.length} rooms`;
+      const size = zone && [Math.abs(zone[2] - zone[0]), Math.abs(zone[3] - zone[1])], box = byId("zone");
+      if (zone) for (const [name, value] of Object.entries({ x: Math.min(zone[0], zone[2]), y: Math.min(zone[1], zone[3]), width: size[0], height: size[1] })) box.setAttribute(name, value);
+      box.setAttribute("visibility", zone ? "visible" : "hidden");
+      byId("map").classList.toggle("drawing", drawing);
+      byId("draw").setAttribute("aria-pressed", drawing);
+      byId("selection").textContent = zone ? `Zone ${(size[0] / 1000).toFixed(1)} × ${(size[1] / 1000).toFixed(1)} m` : drawing ? "Drag a rectangle over the area to clean." : names.join(", ") || "Tap rooms to clean only those, in that order.";
+      byId("clear").hidden = !selected.length && !zone;
+      byId("start").textContent = drawing ? "Clean zone" : !selected.length ? "Clean whole home" : selected.length === 1 ? "Clean 1 room" : `Clean ${selected.length} rooms`;
     }
 
     async function draw(version) {
@@ -251,7 +262,7 @@
         if (state.missing.length) return show("Not available", `Missing: ${state.missing.join(", ")}.`, false);
         const age = state.age === null ? "The robot has not reported a state yet." : `Reported ${state.age < 90 ? state.age + " s" : Math.round(state.age / 60) + " min"} ago.`;
         const details = [age];
-        if (["sweep", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(`${state.area ?? 0} m² in ${Math.round(state.seconds / 60)} min.`);
+        if (["sweep", "reAppointClean", "pause"].includes(state.mode) && state.seconds !== null) details.unshift(`${state.area ?? 0} m² in ${Math.round(state.seconds / 60)} min.`);
         if (state.error !== null) details.unshift(`The robot reports a problem (code ${state.error}).`);
         show(state.mode ? names[state.mode] ?? state.mode : "State unknown", details.join(" "), true);
         if (state.map !== drawn) await draw(state.map);
@@ -291,8 +302,38 @@
     });
     byId("volume").addEventListener("input", () => { changedVolume = Date.now(); });
     byId("volume").addEventListener("change", (event) => send(`Volume ${event.target.value}`, "volume", { value: Number(event.target.value) }));
-    byId("clear").addEventListener("click", () => { selected = []; showSelection(); });
-    byId("start").addEventListener("click", () => send(byId("start").textContent, selected.length ? "rooms" : "start", selected.length ? { ids: selected, passes } : { passes }));
+    byId("clear").addEventListener("click", () => { selected = []; zone = null; showSelection(); });
+    byId("draw").addEventListener("click", () => { drawing = !drawing; selected = []; zone = null; showSelection(); });
+
+    // Where the finger is on the map, kept inside it.
+    function pointed(event) {
+      const map = byId("map"), { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(map.getScreenCTM().inverse());
+      const box = map.viewBox.baseVal;
+      return [Math.round(Math.min(Math.max(x, box.x), box.x + box.width)), Math.round(Math.min(Math.max(y, box.y), box.y + box.height))];
+    }
+
+    byId("map").addEventListener("pointerdown", (event) => {
+      if (!drawing || !event.isPrimary) return;
+      byId("map").setPointerCapture(event.pointerId);
+      corner = pointed(event);
+    });
+    byId("map").addEventListener("pointermove", (event) => {
+      if (!corner || !event.isPrimary) return;
+      zone = [...corner, ...pointed(event)];
+      showSelection();
+    });
+    for (const end of ["pointerup", "pointercancel"]) byId("map").addEventListener(end, (event) => {
+      if (!corner || !event.isPrimary) return;
+      corner = null;
+      // The robot needs some room; a mere tap is no zone either.
+      if (zone && Math.min(Math.abs(zone[2] - zone[0]), Math.abs(zone[3] - zone[1])) < 300) zone = null;
+      showSelection();
+    });
+    byId("start").addEventListener("click", () => {
+      if (drawing && !zone) byId("result").textContent = "Draw a zone on the map first, at least 30 cm wide.";
+      else if (drawing) send("Clean zone", "zone", { corners: [-zone[0], zone[1], -zone[2], zone[3]], passes });
+      else send(byId("start").textContent, selected.length ? "rooms" : "start", selected.length ? { ids: selected, passes } : { passes });
+    });
 
     refresh();
     setInterval(() => document.hidden || refresh(), 3000);
