@@ -187,6 +187,8 @@ in `k3s-bootstrap`'s `argocd.tf`.
   While the page is open, the proxy asks the robot for its status and map every 45
   seconds. It never asks for the trail (`21011`): the robot restarted after each of
   the proxy's own queries, so the page shows a trail only while the vendor app asks for it.
+  A zone cleaning is the vendor app's batch of `21023` (the rectangle) and `21005`; it
+  leaves the stored no-go zones (`21003`) alone.
   The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
