@@ -262,6 +262,11 @@
       <ul id="voices"></ul>
       <p class="muted" id="voice"></p>
       <button class="small needs-robot" id="ask-voice" disabled>Which voice is it using?</button>
+      <div id="own-voices" hidden>
+        <button class="small" id="upload-voice">Upload a voice</button>
+        <input type="file" id="voice-file" accept=".gz,.tgz,application/gzip" aria-label="Upload a voice" hidden>
+        <p class="muted">A .tar.gz with sounds named like Q045.mp3. Everything that is missing stays as in the German voice.</p>
+      </div>
     </section>
     <section data-views="settings">
       <ul>
@@ -656,14 +661,15 @@
 
     // By the names that the vendor gave the packages.
     const voiceLanguages = { ywb: "en", devoiceen: "de", trvoicede: "tr", ruvoiceen: "ru", frvoiceen: "fr", jpvoiceen: "ja", esvoiceen: "es", itvoiceen: "it", chinese: "zh" };
-    const voiceName = (id) => id === "kehoo" ? "Baozi" : id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
+    let ownTitles = {};
+    const voiceName = (id) => id in ownTitles ? ownTitles[id] : id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
 
     const when = (seconds) => new Date(seconds * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 
     async function drawDetails(version) {
       const answer = await get("details");
       if (!answer.ok) return;
-      const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoice, voiceError, voiceLoading } = await answer.json();
+      const { parts, history, messages, schedules, quiet, maps, voices, voice, ownVoices, voiceError, voiceLoading } = await answer.json();
       list("maps", maps.map(({ id, at, rooms }) => {
         const corners = rooms.flat().map(place), xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]), left = Math.min(...xs), top = Math.min(...ys);
         const plan = svg("svg", { class: "plan", "aria-hidden": true, viewBox: corners.length ? `${left} ${top} ${Math.max(...xs) - left} ${Math.max(...ys) - top}` : "0 0 1 1" });
@@ -682,13 +688,21 @@
         text.append(title, document.createElement("br"), status);
         return text;
       };
-      const ownUse = button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "ownvoice"));
-      ownUse.disabled = ownVoice === "preparing";
-      const ownText = voiceStatus("kehoo", voiceName("kehoo")), ownNote = document.createElement("p");
-      ownNote.className = "muted";
-      ownNote.textContent = [t("Talks like a cat, for example: {0}", "„Miau! Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[ownVoice]].filter(Boolean).join(" ");
-      ownText.append(ownNote);
-      list("voices", [...(ownVoice ? [[ownText, ownUse]] : []), ...voices.map(({ md5, id, at }) => {
+      ownTitles = Object.fromEntries(ownVoices.map(({ id, title }) => [id, title]));
+      byId("own-voices").hidden = !ownVoices.length;
+      const own = ownVoices.map(({ id, title, state }) => {
+        const buttons = document.createElement("div"), text = voiceStatus(id, title), note = document.createElement("p");
+        const use = button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "ownvoice", { id }));
+        use.disabled = state === "preparing";
+        buttons.className = "row";
+        buttons.append(use);
+        if (id !== "kehoo") buttons.append(trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { id })));
+        note.className = "muted";
+        note.textContent = [id === "kehoo" && t("Talks like a cat, for example: {0}", "„Miau! Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[state]].filter(Boolean).join(" ");
+        text.append(note);
+        return [text, buttons];
+      });
+      list("voices", [...own, ...voices.map(({ md5, id, at }) => {
         const buttons = document.createElement("div");
         buttons.className = "row";
         buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
@@ -898,6 +912,22 @@
     byId("undo").addEventListener("click", () => send(t("Undo"), "undo"));
     byId("zoom").addEventListener("click", () => { scale = 1; fit(); });
     byId("follow").addEventListener("click", () => { chasing = !chasing; localStorage.setItem("chasing", chasing ? "yes" : "no"); fit(); });
+    byId("upload-voice").addEventListener("click", () => byId("voice-file").click());
+    byId("voice-file").addEventListener("change", async ({ target }) => {
+      const file = target.files[0], title = file && prompt(t("Name of this voice:"), file.name.replace(/\..*/, ""));
+      if (title) {
+        const say = (text) => { byId("result").textContent = `${title}: ${text}`; };
+        say(t("sending …"));
+        try {
+          const answer = await fetch(`voice?title=${encodeURIComponent(title)}`, { method: "POST", redirect: "manual", body: file }), text = await answer.text();
+          say(answer.ok ? t(text) : `${t("not sent")}${answer.status === 400 ? `, ${t(text)}` : ""}`);
+        } catch {
+          say(t("not sent"));
+        }
+        refresh();
+      }
+      target.value = "";
+    });
     byId("ask-voice").addEventListener("click", () => send(t("Voice"), "askvoice"));
     for (const [code, name] of Object.entries(languages)) byId("language").add(new Option(name, code, false, code === language));
     byId("language").addEventListener("change", (event) => { localStorage.setItem("language", event.target.value); location.reload(); });
