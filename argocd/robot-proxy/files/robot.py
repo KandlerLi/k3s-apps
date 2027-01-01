@@ -418,6 +418,8 @@ class Robot:
         self.driving, self.drive_result = None, None
         # The voice package that the robot speaks, as far as it said so.
         self.voice, self.voice_error = None, None
+        # The package it is downloading, and how much of it, in percent.
+        self.voice_loading = None
         # Our own voice: the task that builds it, and whether the last one failed.
         self.building, self.build_failed = None, False
         # Kept on the volume: which remote control tests passed, voice packages, names for rooms, schedules, past cleanings, the robot's messages.
@@ -426,7 +428,7 @@ class Robot:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
-            for name in ("names", "schedules", "history", "messages", "voices", "checks"):
+            for name in ("names", "schedules", "history", "messages", "voices", "voice", "checks"):
                 setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
@@ -436,7 +438,7 @@ class Robot:
 
     def save(self):
         try:
-            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "checks")})
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "voice", "checks")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
 
@@ -905,6 +907,7 @@ class Robot:
             "voices": [{"md5": v["md5"], "id": v["id"], "at": v["at"]} for v in self.voices[::-1]],
             "voice": self.voice,
             "voiceError": self.voice_error,
+            "voiceLoading": self.voice_loading,
             "ownVoice": self.own_state(),
             "maps": [
                 {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
@@ -1244,13 +1247,23 @@ class Robot:
             name = lambda value: value if isinstance(value, str) and re.fullmatch(r"[\w.-]{1,30}", value) else "?"  # noqa: E731
             if "curVoicePackage" in data:
                 self.voice, self.details_version = name(data["curVoicePackage"]), self.details_version + 1
+                self.keep()
                 listed = [p for p in data.get("voicePackageList") or [] if isinstance(p, dict)]
+                if not any(p.get("state") == "downloading" for p in listed):
+                    self.voice_loading = None
                 say(f"voice package: uses {self.voice}, has {', '.join(name(p.get('id')) + ' ' + name(p.get('state')) for p in listed[:40])}")
             else:
                 say(f"voice package: the robot says {json.dumps(shape(data))[:600]}")
+                if data.get("cmd") == "process" and type(data.get("process")) is int and self.voice_loading != (loading := (name(data.get("id")), data["process"])):
+                    self.voice_loading, self.details_version = loading, self.details_version + 1
+                # 7: this download is already running.
+                if data.get("cmd") == "downloadAndApply" and data.get("error") not in (0, 7):
+                    self.voice_error, self.voice_loading, self.details_version = data.get("error"), None, self.details_version + 1
                 if data.get("cmd") == "apply":
+                    self.voice_loading = None
                     self.voice_error = data["error"] if type(data.get("error")) is int and data["error"] else None
                     self.voice, self.details_version = self.voice if self.voice_error else name(data.get("id")), self.details_version + 1
+                    self.keep()
         elif info == TOTALS:
             self.status["counts"] = data.get("counts")
         elif info == MESSAGE:
@@ -1515,7 +1528,7 @@ class Robot:
         say(f"own command: {name}")
         self.asked, self.refused = info, None
         if name in ("voice", "ownvoice"):
-            self.voice_error, self.details_version = None, self.details_version + 1
+            self.voice_error, self.voice_loading, self.details_version = None, (data["id"], 0), self.details_version + 1
         self.asked_parts = {part["infoType"] for part in data["cmds"]} if info == BATCH else set()
         # Shows soon whether it worked.
         if name == "reset":
@@ -1881,7 +1894,15 @@ def demo():
         assert robot.command_for("voice", {"md5": "a" * 32}) == (VOICE, entry)
         robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"apply","error":0,"id":"8"}}')
         assert robot.details()["voice"] == "8" and robot.details()["voiceError"] is None
+        assert Robot(robot.path).voice == "8"
+        robot.report("/clean/cmd/response", 'data={"infoType":21027,"data":{"cmd":"downloadAndApply","error":5,"id":"9"}}')
+        assert robot.details()["voiceError"] == 5
+        version = robot.details_version
+        for _ in range(2):
+            robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"process","error":0,"id":"9","process":44}}')
+        assert robot.details()["voiceLoading"] == ("9", 44) and robot.details_version == version + 1
         robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"apply","error":8,"id":"9"}}')
+        assert robot.details()["voiceLoading"] is None
         assert robot.details()["voice"] == "8" and robot.details()["voiceError"] == 8
         asyncio.run(own_voice_demo(robot, press))
         assert press("voice", md5="x") == 400 and press("dropvoice", md5="a" * 32) == 200 and robot.voices == []
