@@ -66,6 +66,8 @@ SPEEDS = 0.2, 0.15, 1.0
 DRIVE_STEP, DRIVE_TIMEOUT, DRIVE_IDLE = 0.2, 1.5, 60
 # The stop test: millimeters it must drive, and may still drive in the seconds without packets (250 if it never stops).
 BRAKE_MOVED, BRAKE_MAX, BRAKE_SECONDS = 30, 150, 2.5
+# Packets without an answer before a test gives up: the robot needed three seconds to enter the mode.
+FIRST_REPLY = 50
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
 # The page's names for the robot's switches: the name in its status and the command. 21024 can also delete the map.
 SWITCHES = {"led": ("led", "setledswitch"), "boost": ("autoBoost", "setAutoBoost"), "soft": ("soft", "setSoftAlongWall")}
@@ -290,6 +292,10 @@ def shape(value, name=""):
     if isinstance(value, (bool, type(None))) or abs(value) < 100000:
         return value
     return "<number>"
+
+
+class NoReply(Exception):
+    pass
 
 
 class Remote:
@@ -583,15 +589,25 @@ class Robot:
                     self.status["pos"] = link.position
                 await asyncio.sleep(DRIVE_STEP)
 
+        async def first_reply():
+            for _ in range(FIRST_REPLY):
+                await steps(1)
+                if link.replies:
+                    return
+
         try:
             if what == "connection":
-                await steps(10)
+                await first_reply()
+                await steps(5)
                 if link.replies:
                     self.checks["connection"] = port
                 result = {"text": "connected" if link.replies else "the robot does not answer", "port": port}
             elif what == "brake":
+                await first_reply()
                 await steps(5)
                 start = link.position
+                if not start:
+                    raise NoReply
                 link.speed, link.told = (0.1, 0.0), time.time()
                 await steps(5)
                 moving = link.position
@@ -624,6 +640,10 @@ class Robot:
             say(f"remote control: {what}: {json.dumps(result)}")
             self.drive_result = result
             self.save()
+        except NoReply:
+            # Blind, it must not move at all.
+            say("remote control: brake: no position, not moved")
+            self.drive_result = {"text": "the robot reported no position"}
         except Exception as e:
             say(f"remote control: {type(e).__name__}")
         finally:
@@ -1889,7 +1909,7 @@ def demo():
 
 async def remote_demo(robot, press, injected, lines, settle):
     """Drives an invented robot on this machine: one that stops without packets, and one that doesn't."""
-    seen, place, speed, brakes, last = [], [0.0, 0.0], [0.0, 0.0], [True], [0.0]
+    seen, place, speed, brakes, last, silent = [], [0.0, 0.0], [0.0, 0.0], [True], [0.0], [15]
     loop = asyncio.get_running_loop()
 
     class Wheels(asyncio.DatagramProtocol):
@@ -1904,7 +1924,9 @@ async def remote_demo(robot, press, injected, lines, settle):
             drove = min(now - last[0], 0.5) if brakes[0] else now - last[0]
             place[0] += speed[0] * drove * 1000
             last[0] = now
-            if message["ctrlCode"] == 3013:
+            if silent[0]:
+                silent[0] -= 1
+            elif message["ctrlCode"] == 3013:
                 speed[0], speed[1] = message["ctrlParams"]["speedV"], message["ctrlParams"]["speedW"]
                 self.transport.sendto(json.dumps({"x": place[0], "y": 0}).encode(), sender)
 
@@ -1934,7 +1956,12 @@ async def remote_demo(robot, press, injected, lines, settle):
         await asyncio.sleep(0.05)
         assert [m["ctrlCode"] for m in seen[-4:]] == [3013, 4000, 4000, 4000] and robot.driving is None
         assert opens("brake", "charge")[0] == 400
-        brakes[0] = False
+        # It never answers: then it gets no speed at all.
+        silent[0], globals()["FIRST_REPLY"] = 1000, 3
+        del seen[:]
+        assert opens("brake", "pause")[0] == 200 and await done() == "the robot reported no position"
+        assert all(m["ctrlCode"] == 4000 or m["ctrlParams"] == {"speedV": 0, "speedW": 0} for m in seen)
+        silent[0], globals()["FIRST_REPLY"], brakes[0] = 0, 50, False
         assert opens("brake", "pause")[0] == 200 and await done() == "it kept driving" and "brake" not in robot.checks
         brakes[0] = True
         assert opens("brake", "pause")[0] == 200 and await done() == "it stops by itself", robot.drive_result
