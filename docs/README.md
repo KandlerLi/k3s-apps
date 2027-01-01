@@ -193,10 +193,17 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Saving no-go zones or walls sends the whole list (`21003`), because the robot replaces
   all of them. The proxy builds it from the robot's last map report and refuses if that
   is older than two minutes.
+  Renaming, dividing or joining rooms and a room's own suction send all rooms the same way
+  a room cleaning does (`26100`, then the robot's question). The page offers it only on
+  the dock, since it ends a running cleaning. One change to rooms or no-go zones can be
+  taken back until the proxy restarts.
+  Quiet hours are on the robot, in one list with the vendor app's timers (`21001`). The
+  proxy reads that list on a button press (`21002`), changes only the quiet hours, and
+  refuses if it read the list more than two minutes ago.
+  The page has four views: cleaning, map, schedules, and the rest.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
-  Schedules, room names, past cleanings and messages are on the small volume, which is
-  not backed up. Room names show only on this page.
+  Schedules, past cleanings and messages are on the small volume, which is not backed up.
   The map (rooms, walls, no-go zones, trail) stays in memory only. The page decodes
   the wall grid itself: one LZ4 block of 5 cm cells. A room cleaning's command names no rooms: the robot asks
   the cloud for them (`/clean/record/getAreaSetting`), and for one minute after
