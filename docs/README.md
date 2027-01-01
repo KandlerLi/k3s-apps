@@ -218,12 +218,15 @@ in `k3s-bootstrap`'s `argocd.tf`.
   The robot answers each packet from another UDP port than the one it named, so its answers
   end at the homeserver's NAT. The proxy does without them: the mode and the position come
   from the robot's usual reports, every two to three seconds.
+  Between two reports the proxy and the page work out position and direction from the speed
+  that was sent, and the next report puts them right. The view from behind the robot is the
+  same SVG map, tilted and turned with CSS.
   Voice packages: when the vendor app installs one, the proxy keeps the file (the last four,
   up to 16 MB each) and can install it again like a saved map (`21027`). Their format is
   unknown; the log shows the first bytes.
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
-  session. The ConfigMap is at 230 of the 262 KB that `kubectl apply` can take.
+  session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.
   Schedules are the proxy's own, not the robot's: it starts them in German time, up to
   five minutes late, and not while the robot is busy. With the proxy down none starts.
   Schedules, past cleanings and messages are on the small volume, which is not backed up.

@@ -65,6 +65,7 @@ const texts = {
   "Clear the selection": ["Auswahl aufheben", "Effacer la sélection", "Borrar la selección"],
   "Rotate the map": ["Karte drehen", "Tourner la carte", "Girar el mapa"],
   "Show the whole map": ["Ganze Karte zeigen", "Afficher toute la carte", "Mostrar todo el mapa"],
+  "View from behind the robot": ["Sicht von hinter dem Roboter", "Vue de derrière le robot", "Vista desde detrás del robot"],
   "Suction in this room": ["Saugkraft in diesem Raum", "Aspiration dans cette pièce", "Succión en esta habitación"],
   "Days": ["Tage", "Jours", "Días"],
   "Back to the toolbox": ["Zurück zu den Werkzeugen", "Retour aux outils", "Volver a las herramientas"],
