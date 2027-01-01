@@ -67,6 +67,8 @@ DRIVE_STEP, DRIVE_TIMEOUT, DRIVE_IDLE = 0.2, 1.5, 60
 # The stop test: millimeters it must drive in one second, and may drive at most in that and the seconds without packets
 # (500 if it never stops).
 BRAKE_MOVED, BRAKE_MAX, BRAKE_SECONDS = 30, 250, 4
+# Bytes: the robot answered packets up to this length and ignored those from 134 on (measured).
+PACKET_MAX = 108
 # What the robot calls the mode, and seconds a test waits for one of its reports; they come every two or three.
 REMOTE_MODE, REPORT_SECONDS = "rfctrl", 10
 PART_NAMES = ("filter", "mainBrush", "sideBrush", "sensors")
@@ -313,7 +315,7 @@ class Remote:
     def packet(self, data):
         self.packets += 1
         try:
-            self.socket.send(json.dumps({"infoType": 21020, "data": data, "packId": self.packets}).encode())
+            self.socket.send(json.dumps({"infoType": 21020, "data": data, "packId": self.packets}, separators=(",", ":")).encode())
         except OSError:
             # The next one may get through. The port is closed until the robot is in the mode.
             pass
@@ -651,7 +653,7 @@ class Robot:
         # Requests can overtake each other: a late one must not undo a stop.
         if link and order > link.order:
             link.order, link.told = order, time.time()
-            link.speed = y * SPEEDS[0 if y > 0 else 1], -x * SPEEDS[2]
+            link.speed = round(y * SPEEDS[0 if y > 0 else 1], 3), round(-x * SPEEDS[2], 3)
             if x or y:
                 link.driven = link.told
         return {}
@@ -1902,6 +1904,8 @@ async def remote_demo(robot, press, injected, lines, settle):
 
     class Wheels(asyncio.DatagramProtocol):
         def datagram_received(self, data, sender):
+            if len(data) > PACKET_MAX:
+                return
             message = json.loads(data)["data"]
             seen.append(message)
             drive()
@@ -1972,12 +1976,17 @@ async def remote_demo(robot, press, injected, lines, settle):
         assert press("drive", token=token, x=0, y=1, order=2) == 200
         await asyncio.sleep(0.5)
         assert speed == [0.2, 0]
+        # Directions as a finger gives them, in the longest form and late in a session.
+        robot.driving["link"].packets = 99999
+        assert press("drive", token=token, x=0.7123456789012345, y=-0.7012345678901234, order=3) == 200
+        await asyncio.sleep(0.5)
+        assert speed == [-0.105, -0.712]
         # Released; then one arrives late.
-        assert press("drive", token=token, x=0, y=0, order=4) == press("drive", token=token, x=1, y=-1, order=3) == 200
+        assert press("drive", token=token, x=0, y=0, order=5) == press("drive", token=token, x=1, y=-1, order=4) == 200
         await asyncio.sleep(0.5)
         assert speed == [0, 0]
         # The phone is gone.
-        assert press("drive", token=token, x=-1, y=-1, order=5) == 200
+        assert press("drive", token=token, x=-1, y=-1, order=6) == 200
         await asyncio.sleep(0.5)
         assert speed == [-0.15, 1]
         await asyncio.sleep(DRIVE_TIMEOUT)
