@@ -66,7 +66,7 @@ VOICE, VOICES_KEPT = "21027", 20
 PLAIN_ORIGIN = "http://q.smart.360.cn:443"
 OWN_VOICE, OWN_BASE = "kehoo", "devoiceen"
 OWN_SOUNDS = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/cat.tar.gz"
-OWN_SHA256 = "d3dbbbbf1be16739ab3f6020723e902a6a9ee44751beeacadb0cdd8016616cfe"
+OWN_SHA256 = "2db0d55f28c675cb977bf5a02d1f447492c55b38e7f14268abb03e78e993d09b"
 # No package is near this size; and how long a download may take, because the vendor's server can be slow.
 PACKAGE_MAX, DOWNLOAD_SECONDS = 20 << 20, 300
 # Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
@@ -2007,7 +2007,7 @@ async def own_voice_demo(robot, press):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cat.tar.gz"), "rb") as f:
         own = f.read()
     sounds = sounds_in(own)
-    names = ["./._Q045.mp3", "./Q046.mp3", *(f"./{name}" for name in sounds)]
+    names = ["./._Q045.mp3", "./other.mp3", *(f"./{name}" for name in sounds)]
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         for name in names:
             member = tarfile.TarInfo(name)
