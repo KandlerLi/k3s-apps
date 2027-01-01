@@ -656,7 +656,7 @@
 
     // By the names that the vendor gave the packages.
     const voiceLanguages = { ywb: "en", devoiceen: "de", trvoicede: "tr", ruvoiceen: "ru", frvoiceen: "fr", jpvoiceen: "ja", esvoiceen: "es", itvoiceen: "it", chinese: "zh" };
-    const voiceName = (id) => id === "kehoo" ? `Kehoo (${voiceName("devoiceen")})` : id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
+    const voiceName = (id) => id === "kehoo" ? "Baozi" : id in voiceLanguages ? new Intl.DisplayNames(language, { type: "language" }).of(voiceLanguages[id]) : id;
 
     const when = (seconds) => new Date(seconds * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 
@@ -675,19 +675,26 @@
         text.append(plan, document.createElement("br"), when(at));
         return [text, buttons];
       }), t("None yet."));
+      // Under its name, what is happening with this voice.
+      const voiceStatus = (id, title) => {
+        const text = document.createElement("div"), status = document.createElement("strong");
+        status.textContent = voiceLoading?.[0] === id ? t("Downloading: {0} %. This can take some minutes.", voiceLoading[1]) : voice === id ? `✓ ${t("In use")}` : "";
+        text.append(title, document.createElement("br"), status);
+        return text;
+      };
       const ownUse = button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "ownvoice"));
       ownUse.disabled = ownVoice === "preparing";
-      const ownText = document.createElement("div"), ownNote = document.createElement("p");
+      const ownText = voiceStatus("kehoo", voiceName("kehoo")), ownNote = document.createElement("p");
       ownNote.className = "muted";
       ownNote.textContent = [t("Talks like a cat, for example: {0}", "„Miau! Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[ownVoice]].filter(Boolean).join(" ");
-      ownText.append(voiceName("kehoo"), ownNote);
+      ownText.append(ownNote);
       list("voices", [...(ownVoice ? [[ownText, ownUse]] : []), ...voices.map(({ md5, id, at }) => {
         const buttons = document.createElement("div");
         buttons.className = "row";
         buttons.append(button(t("Use"), () => confirm(t("Install this voice on the robot? It must stay on its dock.")) && send(t("Voice"), "voice", { md5 })), trash(() => confirm(t("Delete this voice here?")) && send(t("Voice"), "dropvoice", { md5 })));
-        return [`${voiceName(id)}, ${when(at)}`, buttons];
+        return [voiceStatus(id, `${voiceName(id)}, ${when(at)}`), buttons];
       })], t("None yet."));
-      byId("voice").textContent = [voiceLoading && t("The robot is downloading {0}: {1} %. It can take some minutes.", voiceName(voiceLoading[0]), voiceLoading[1]), voiceError && t("The robot refused the voice (code {0}).", voiceError), voice && t("The robot speaks: {0}", voiceName(voice))].filter(Boolean).join(" ");
+      byId("voice").textContent = [voiceError && t("The robot refused the voice (code {0}).", voiceError), voice && t("The robot speaks: {0}", voiceName(voice))].filter(Boolean).join(" ");
       byId("quiet").hidden = !quiet;
       byId("load").hidden = Boolean(quiet);
       if (quiet && !byId("quiet").contains(document.activeElement)) { byId("quiet-on").checked = quiet.on; byId("quiet-start").value = quiet.start; byId("quiet-end").value = quiet.end; }
