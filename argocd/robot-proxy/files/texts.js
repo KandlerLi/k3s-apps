@@ -85,7 +85,7 @@ const texts = {
   "Delete this saved map?": ["Diese gespeicherte Karte löschen?", "Supprimer cette carte enregistrée ?", "¿Eliminar este mapa guardado?"],
   "Delete map": ["Karte löschen", "Supprimer la carte", "Eliminar el mapa"],
   "None yet.": ["Noch keine.", "Aucun élément.", "Todavía nada."],
-  "Like the vendor's, but “Find robot” says: {0}": ["Wie die des Herstellers, aber „Roboter suchen“ sagt: {0}", "Comme celle du fabricant, mais « Trouver le robot » dit : {0}", "Como la del fabricante, pero «Buscar robot» dice: {0}"],
+  "Talks like a cat, for example: {0}": ["Spricht wie eine Katze, zum Beispiel: {0}", "Parle comme un chat, par exemple : {0}", "Habla como un gato, por ejemplo: {0}"],
   "Preparing it, this can take some minutes.": ["Wird vorbereitet, das kann einige Minuten dauern.", "Préparation en cours, cela peut prendre quelques minutes.", "Preparándola, puede tardar unos minutos."],
   "Preparing it failed.": ["Die Vorbereitung ist fehlgeschlagen.", "La préparation a échoué.", "La preparación ha fallado."],
   "preparing, this can take some minutes": ["wird vorbereitet, das kann einige Minuten dauern", "préparation en cours, cela peut prendre quelques minutes", "preparándola, puede tardar unos minutos"],

@@ -679,7 +679,7 @@
       ownUse.disabled = ownVoice === "preparing";
       const ownText = document.createElement("div"), ownNote = document.createElement("p");
       ownNote.className = "muted";
-      ownNote.textContent = [t("Like the vendor's, but “Find robot” says: {0}", "„Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[ownVoice]].filter(Boolean).join(" ");
+      ownNote.textContent = [t("Talks like a cat, for example: {0}", "„Miau! Hier bin ich, mein Süßer!“"), { preparing: t("Preparing it, this can take some minutes."), failed: t("Preparing it failed.") }[ownVoice]].filter(Boolean).join(" ");
       ownText.append(voiceName("kehoo"), ownNote);
       list("voices", [...(ownVoice ? [[ownText, ownUse]] : []), ...voices.map(({ md5, id, at }) => {
         const buttons = document.createElement("div");

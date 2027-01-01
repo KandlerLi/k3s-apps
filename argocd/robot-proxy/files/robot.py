@@ -61,12 +61,12 @@ TIMERS, SAVE_TIMERS = "21002", "21001"
 CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 5, 300
 # Voice packages that the vendor app once installed: how many are remembered.
 VOICE, VOICES_KEPT = "21027", 20
-# Our own voice: the vendor's German package with one announcement replaced, under its own name, so that the original stays on the robot.
+# Our own voice: the vendor's German package with some announcements replaced, under its own name, so that the original stays on the robot.
 # The robot never fetched a voice over HTTPS here (error 8). Plain connections to this port already reach the push listener.
 PLAIN_ORIGIN = "http://q.smart.360.cn:443"
-OWN_VOICE, OWN_BASE, OWN_FILE = "kehoo", "devoiceen", "Q045.mp3"
-OWN_SOUND = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/find.mp3"
-OWN_SHA256 = "a0410daa369b92184bb8265771dce33fd7204d0a859129dbff746f3ee7fec01e"
+OWN_VOICE, OWN_BASE = "kehoo", "devoiceen"
+OWN_SOUNDS = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/cat.tar.gz"
+OWN_SHA256 = "d3dbbbbf1be16739ab3f6020723e902a6a9ee44751beeacadb0cdd8016616cfe"
 # No package is near this size; and how long a download may take, because the vendor's server can be slow.
 PACKAGE_MAX, DOWNLOAD_SECONDS = 20 << 20, 300
 # Remote control: the robot names a UDP port, and only this address may get packets (ADR 0043).
@@ -122,18 +122,22 @@ def download(url, limit=PACKAGE_MAX):
     return content
 
 
-def replaced(package, name, sound):
-    """The voice package with one file's content replaced; everything else stays as it is."""
-    out, found = io.BytesIO(), False
+def sounds_in(package):
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as tar:
+        return {member.name.removeprefix("./"): tar.extractfile(member).read() for member in tar if member.isfile()}
+
+
+def replaced(package, sounds):
+    """The voice package with the content of some files replaced; everything else stays as it is."""
+    out, left = io.BytesIO(), dict(sounds)
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as old, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as packed, tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as new:
         for member in old:
             content = old.extractfile(member).read() if member.isfile() else b""
-            if member.name.removeprefix("./") == name:
-                content, found = sound, True
+            content = left.pop(member.name.removeprefix("./"), content)
             member.size = len(content)
             new.addfile(member, io.BytesIO(content))
-    if not found:
-        raise ValueError("the announcement is not in the package")
+    if left:
+        raise ValueError(f"not in the package: {', '.join(left)}")
     return out.getvalue()
 
 
@@ -557,11 +561,11 @@ class Robot:
             self.building, self.details_version = None, self.details_version + 1
 
     def make_own_voice(self, base):
-        package, sound = download(base["url"]), download(OWN_SOUND)
+        package, sounds = download(base["url"]), download(OWN_SOUNDS)
         # The vendor serves packages without TLS; this checksum came in the app's encrypted command.
-        if hashlib.md5(package).hexdigest() != base["md5"] or hashlib.sha256(sound).hexdigest() != OWN_SHA256:
+        if hashlib.md5(package).hexdigest() != base["md5"] or hashlib.sha256(sounds).hexdigest() != OWN_SHA256:
             raise ValueError("wrong checksum")
-        content, path = replaced(package, OWN_FILE, sound), self.own_path(base)
+        content, path = replaced(package, sounds_in(sounds)), self.own_path(base)
         for old in glob.glob(os.path.join(glob.escape(os.path.dirname(path)), "voice-*")):
             os.remove(old)
         with open(path + ".new", "wb") as f:
@@ -2000,13 +2004,17 @@ def demo():
 async def own_voice_demo(robot, press):
     global download
     buffer, real, kept = io.BytesIO(), download, robot.voices
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cat.tar.gz"), "rb") as f:
+        own = f.read()
+    sounds = sounds_in(own)
+    names = ["./._Q045.mp3", "./Q046.mp3", *(f"./{name}" for name in sounds)]
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        for name in ("./._Q045.mp3", "./Q045.mp3", "./Q046.mp3"):
+        for name in names:
             member = tarfile.TarInfo(name)
             member.size = 3
             tar.addfile(member, io.BytesIO(b"old"))
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "find.mp3"), "rb") as f:
-        files = {"http://example.com/v": buffer.getvalue(), OWN_SOUND: f.read()}
+    files = {"http://example.com/v": buffer.getvalue(), OWN_SOUNDS: own}
+    assert "Q045.mp3" in sounds
     assert press("ownvoice") == 400 and robot.details()["ownVoice"] is None
     robot.voices = [{"md5": "0" * 32, "size": 5, "url": "http://example.com/v", "id": OWN_BASE, "lang": "en_us", "at": 1}]
     sent, robot.send = [], lambda *command: sent.append(command) or True
@@ -2023,7 +2031,12 @@ async def own_voice_demo(robot, press):
         content = robot.offered(data["downUrl"].removeprefix(PLAIN_ORIGIN))
         assert (name, info, data["id"], data["size"]) == ("ownvoice", VOICE, OWN_VOICE, len(content)) and hashlib.md5(content).hexdigest() == data["md5sum"]
         with tarfile.open(fileobj=io.BytesIO(content)) as tar:
-            assert [(m.name, tar.extractfile(m).read()) for m in tar] == [("./._Q045.mp3", b"old"), ("./Q045.mp3", files[OWN_SOUND]), ("./Q046.mp3", b"old")]
+            assert [(m.name, tar.extractfile(m).read()) for m in tar] == [(name, sounds.get(name[2:], b"old")) for name in names]
+        try:
+            replaced(files["http://example.com/v"], {"Q999.mp3": b"x"})
+            raise AssertionError
+        except ValueError:
+            pass
         # Built once: the next time it is sent at once, and only on the dock.
         download = None
         assert press("ownvoice") == 200 and sent.pop()[2]["md5sum"] == data["md5sum"] and robot.details()["ownVoice"] == "ready"
