@@ -62,6 +62,8 @@ CHANGE_MAP, FILE_PATH, MAPS_KEPT, FILE_SECONDS = "21025", "/robot-file/", 5, 300
 # Voice packages that the vendor app once installed: how many are remembered.
 VOICE, VOICES_KEPT = "21027", 20
 # Our own voice: the vendor's German package with one announcement replaced, under its own name, so that the original stays on the robot.
+# The robot never fetched a voice over HTTPS here (error 8). Plain connections to this port already reach the push listener.
+PLAIN_ORIGIN = "http://q.smart.360.cn:443"
 OWN_VOICE, OWN_BASE, OWN_FILE = "kehoo", "devoiceen", "Q045.mp3"
 OWN_SOUND = "https://raw.githubusercontent.com/KandlerLi/k3s-apps/main/argocd/robot-proxy/files/find.mp3"
 OWN_SHA256 = "a0410daa369b92184bb8265771dce33fd7204d0a859129dbff746f3ee7fec01e"
@@ -411,7 +413,7 @@ class Robot:
         # Remote control: what it was opened for, the secret of the page that drives, when, the channel and its task. And the last result.
         self.driving, self.drive_result = None, None
         # The voice package that the robot speaks, as far as it said so.
-        self.voice = None
+        self.voice, self.voice_error = None, None
         # Our own voice: the task that builds it, and whether the last one failed.
         self.building, self.build_failed = None, False
         # Kept on the volume: which remote control tests passed, voice packages, names for rooms, schedules, past cleanings, the robot's messages.
@@ -490,9 +492,9 @@ class Robot:
             "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
         }
 
-    def offer_file(self, content):
+    def offer_file(self, content, origin="https://q.smart.360.cn"):
         self.offer = FILE_PATH + secrets.token_urlsafe(24), content, time.time()
-        return f"https://q.smart.360.cn{self.offer[0]}"
+        return origin + self.offer[0]
 
     def learn_voice(self, data):
         """The vendor app installs a voice package: remembers it, without the file. That is only to be had on port 80."""
@@ -539,7 +541,7 @@ class Robot:
                 self.building = asyncio.get_running_loop().create_task(self.build_own_voice(base))
                 self.details_version += 1
             return None
-        return VOICE, {"cmd": "downloadAndApply", "id": OWN_VOICE, "downUrl": self.offer_file(content), "md5sum": hashlib.md5(content).hexdigest(), "size": len(content), "lang": base["lang"]}
+        return VOICE, {"cmd": "downloadAndApply", "id": OWN_VOICE, "downUrl": self.offer_file(content, PLAIN_ORIGIN), "md5sum": hashlib.md5(content).hexdigest(), "size": len(content), "lang": base["lang"]}
 
     async def build_own_voice(self, base):
         try:
@@ -789,13 +791,24 @@ class Robot:
         if data.context.client.proxy_mode.scheme == "tcp":
             data.ignore_connection = True
 
+    def next_layer(self, data):
+        from mitmproxy.proxy import layers
+        from mitmproxy.proxy.layers.http import HTTPMode
+
+        if data.context.client.sockname[1] == PUSH_PORT and re.match(rb"(GET|HEAD) " + FILE_PATH.encode(), data.data_client()):
+            data.layer = layers.HttpLayer(data.context, HTTPMode.transparent)
+
     def request(self, flow):
         from mitmproxy import http
 
         if flow.client_conn.sockname[1] != PAGE_PORT:
-            if flow.request.path.startswith(FILE_PATH):
+            # The push listener speaks HTTP only for files, so nothing else there may go on to the cloud.
+            if flow.request.path.startswith(FILE_PATH) or flow.client_conn.sockname[1] == PUSH_PORT:
                 content = self.offered(flow.request.path)
-                flow.response = http.Response.make(404 if content is None else 200, content or b"", {"Content-Type": "application/json"})
+                flow.response = http.Response.make(404 if content is None else 200, content or b"", {"Content-Type": "application/octet-stream"})
+                if flow.request.method == "HEAD":
+                    flow.response.raw_content = b""
+                    flow.response.headers["Content-Length"] = str(len(content or b""))
             return
         # Always answered here: nothing on this port may go anywhere else.
         request = flow.request
@@ -887,6 +900,7 @@ class Robot:
             "messages": self.messages[::-1],
             "voices": [{"md5": v["md5"], "id": v["id"], "at": v["at"]} for v in self.voices[::-1]],
             "voice": self.voice,
+            "voiceError": self.voice_error,
             "ownVoice": self.own_state(),
             "maps": [
                 {"id": m["id"], "at": m["at"], "rooms": [points(room.get("vertexs")) for room in (m["data"].get("smartArea") or {}).get("value") or [] if isinstance(room, dict)]}
@@ -1230,8 +1244,9 @@ class Robot:
                 say(f"voice package: uses {self.voice}, has {', '.join(name(p.get('id')) + ' ' + name(p.get('state')) for p in listed[:40])}")
             else:
                 say(f"voice package: the robot says {json.dumps(shape(data))[:600]}")
-                if data.get("cmd") == "apply" and data.get("error") == 0:
-                    self.voice, self.details_version = name(data.get("id")), self.details_version + 1
+                if data.get("cmd") == "apply":
+                    self.voice_error = data["error"] if type(data.get("error")) is int and data["error"] else None
+                    self.voice, self.details_version = self.voice if self.voice_error else name(data.get("id")), self.details_version + 1
         elif info == TOTALS:
             self.status["counts"] = data.get("counts")
         elif info == MESSAGE:
@@ -1495,6 +1510,8 @@ class Robot:
             self.end_remote()
         say(f"own command: {name}")
         self.asked, self.refused = info, None
+        if name in ("voice", "ownvoice"):
+            self.voice_error, self.details_version = None, self.details_version + 1
         self.asked_parts = {part["infoType"] for part in data["cmds"]} if info == BATCH else set()
         # Shows soon whether it worked.
         if name == "reset":
@@ -1859,7 +1876,9 @@ def demo():
         assert [(v["id"], v["md5"]) for v in robot.details()["voices"]] == [("7", "a" * 32)] and "example.com" not in json.dumps(robot.details())
         assert robot.command_for("voice", {"md5": "a" * 32}) == (VOICE, entry)
         robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"apply","error":0,"id":"8"}}')
-        assert robot.details()["voice"] == "8"
+        assert robot.details()["voice"] == "8" and robot.details()["voiceError"] is None
+        robot.report("/clean/dev/event", 'data={"infoType":21027,"data":{"cmd":"apply","error":8,"id":"9"}}')
+        assert robot.details()["voice"] == "8" and robot.details()["voiceError"] == 8
         asyncio.run(own_voice_demo(robot, press))
         assert press("voice", md5="x") == 400 and press("dropvoice", md5="a" * 32) == 200 and robot.voices == []
 
@@ -2001,7 +2020,7 @@ async def own_voice_demo(robot, press):
         assert press("ownvoice") == press("ownvoice") == 200
         await robot.building
         name, info, data = sent.pop()
-        content = robot.offered(data["downUrl"].removeprefix("https://q.smart.360.cn"))
+        content = robot.offered(data["downUrl"].removeprefix(PLAIN_ORIGIN))
         assert (name, info, data["id"], data["size"]) == ("ownvoice", VOICE, OWN_VOICE, len(content)) and hashlib.md5(content).hexdigest() == data["md5sum"]
         with tarfile.open(fileobj=io.BytesIO(content)) as tar:
             assert [(m.name, tar.extractfile(m).read()) for m in tar] == [("./._Q045.mp3", b"old"), ("./Q045.mp3", files[OWN_SOUND]), ("./Q046.mp3", b"old")]

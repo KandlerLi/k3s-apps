@@ -89,6 +89,7 @@ const texts = {
   "Preparing it, this can take some minutes.": ["Wird vorbereitet, das kann einige Minuten dauern.", "Préparation en cours, cela peut prendre quelques minutes.", "Preparándola, puede tardar unos minutos."],
   "Preparing it failed.": ["Die Vorbereitung ist fehlgeschlagen.", "La préparation a échoué.", "La preparación ha fallado."],
   "preparing, this can take some minutes": ["wird vorbereitet, das kann einige Minuten dauern", "préparation en cours, cela peut prendre quelques minutes", "preparándola, puede tardar unos minutos"],
+  "The robot refused the voice (code {0}).": ["Der Roboter hat die Stimme abgelehnt (Code {0}).", "Le robot a refusé la voix (code {0}).", "El robot ha rechazado la voz (código {0})."],
   "Install this voice on the robot? It must stay on its dock.": ["Diese Stimme auf den Roboter spielen? Er muss dabei auf der Station bleiben.", "Installer cette voix sur le robot ? Il doit rester sur sa base.", "¿Instalar esta voz en el robot? Debe quedarse en su base."],
   "Delete this voice here?": ["Diese Stimme hier löschen?", "Supprimer cette voix ici ?", "¿Eliminar esta voz aquí?"],
   "The robot speaks: {0}": ["Der Roboter spricht: {0}", "Le robot parle : {0}", "El robot habla: {0}"],
