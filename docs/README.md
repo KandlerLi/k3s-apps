@@ -224,15 +224,38 @@ in `k3s-bootstrap`'s `argocd.tf`.
   Voice packages (`21027`): when the vendor app installs one, the proxy remembers its address
   and can install it again; the robot downloads it only if it lacks that version. A package is
   a plain `tar.gz` of about 150 MP3 files (`Q001.mp3` and so on), without a signature in it.
-  Our own voice ("Kehoo") is the vendor's German package with the "find robot" announcement
-  (`Q045.mp3`) replaced by `files/find.mp3`, spoken by the free (CC0) Piper voice
-  `de_DE-kerstin-low`. The vendor's recordings are not ours to publish, so the proxy builds the
+  Our own voice ("Kehoo") talks like a cat: the vendor's German package with the announcements in
+  `files/cat.tar.gz` replaced (table below); rare error messages stay the vendor's, so that they
+  still say what to do. They are made with the free (CC0) Piper voices `de_DE-kerstin-low` (the
+  sentence, raised by 25 %) and `de_DE-thorsten-high` (the "Miau", raised by 80 %, with vibrato),
+  then ffmpeg. Piper's German models know the "ch" in "ich" as a plain `c` in the phonemes, so
+  leave its warning about the missing cedilla alone: a composed `ç` sounds wrong. ffmpeg's
+  `vibrato` starts with a few milliseconds of noise, which must be cut off.
+  The vendor's recordings are not ours to publish, so the proxy builds the
   package itself on first use: it downloads the original (only served over plain HTTP, hence
   egress on port 80; checked against the MD5 in the app's encrypted command) and our sound
   from GitHub (pinned SHA-256), keeps the result on its volume, and lets the robot download it under
   the cloud's name. That is plain HTTP on port 443, which Traefik hands to the push listener: over
   HTTPS the robot gave up with error 8 before any request arrived, probably because of the name
   in our certificate. It has its own id, so the original stays on the robot.
+
+  | File | When (from the vendor's text) | Cat, after "Miau!" |
+  | --- | --- | --- |
+  | `Q003` | switched on | Guten Morgen! Wo ist mein Futter? |
+  | `Q007` | pause | Katzenpause! |
+  | `Q010` | cleaning done | Alle Staubmäuse gefangen! Ich geh in mein Körbchen. |
+  | `Q011` | battery low | Mein Akku ist müde. Ich gehe jetzt in mein Körbchen. |
+  | `Q012` | charging starts | Oh, das tut gut! Ich schnurre gleich. |
+  | `Q022` | goodbye | Ich lege mich jetzt schlafen. Gute Nacht! |
+  | `Q024` | dust box missing | Wo ist denn mein Staubbehälter? |
+  | `Q031` | stuck | Ich stecke fest! Dosenöffner, hilf mir! |
+  | `Q032` | dust box full | Ich bin pappsatt! Bitte leere meinen Staubbehälter. |
+  | `Q037` | main brush blocked | Ich hab ein Haarknäuel! Schau mal nach meiner Hauptbürste. |
+  | `Q039` | dock not found | Wer hat mein Körbchen versteckt? |
+  | `Q045` | find robot | Hier bin ich, mein Süßer! |
+  | `Q047` | planned cleaning | Zeit für meinen Rundgang durchs Revier. |
+  | `Q058` | door closed | Die Tür ist zu. Unerhört! Mach sofort auf! |
+
   The page's texts are in English, with German, French and Spanish in `files/texts.js`.
   `files/icon.png` is loaded from GitHub, because iOS may fetch a home-screen icon without the
   session. The ConfigMap is at 240 of the 262 KB that `kubectl apply` can take.
