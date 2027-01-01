@@ -448,13 +448,13 @@ class Robot:
         self.voice_loading = None
         # Our own voices: the task that builds one, which one, and the one that failed last.
         self.building, self.building_id, self.build_failed = None, None, None
-        # Kept on the volume: which remote control tests passed, voice packages, names for rooms, schedules, past cleanings, the robot's messages.
-        self.names, self.schedules, self.history, self.messages, self.voices, self.own, self.checks = {}, [], [], [], [], [], {}
+        # Kept on the volume: which remote control tests passed, voice packages, names for rooms, hidden rooms, schedules, past cleanings, the robot's messages.
+        self.names, self.hidden, self.schedules, self.history, self.messages, self.voices, self.own, self.checks = {}, [], [], [], [], [], [], {}
         try:
             with open(state) as f:
                 saved = json.load(f)
             self.key, self.servers, self.sn = saved["key"], saved["servers"], saved.get("sn")
-            for name in ("names", "schedules", "history", "messages", "voices", "own", "voice", "checks"):
+            for name in ("names", "hidden", "schedules", "history", "messages", "voices", "own", "voice", "checks"):
                 setattr(self, name, saved.get(name) or getattr(self, name))
             say(f"state loaded: key {'present' if self.key else 'missing'}, push servers: {len(self.servers)}")
         except FileNotFoundError:
@@ -464,7 +464,7 @@ class Robot:
 
     def save(self):
         try:
-            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "schedules", "history", "messages", "voices", "own", "voice", "checks")})
+            self.write(self.path, {k: getattr(self, k) for k in ("key", "servers", "sn", "names", "hidden", "schedules", "history", "messages", "voices", "own", "voice", "checks")})
         except OSError as e:
             say(f"state not saved: {type(e).__name__}")
 
@@ -932,7 +932,7 @@ class Robot:
         if (method, path) == ("GET", "/details"):
             return 200, "application/json", json.dumps(self.details())
         name = path.removeprefix("/command/")
-        own = ("schedule", "unschedule", "savemap", "dropmap", "dropvoice")
+        own = ("hide", "unhide", "schedule", "unschedule", "savemap", "dropmap", "dropvoice")
         if method != "POST" or name not in (*COMMANDS, *own, "start", "rooms", "zone", "forbid", "power", "volume", "switch", "reset", "room", "split", "merge", "undo", "timers", "quiet", "usemap", "rebuild", "voice", "askvoice", "ownvoice", "remote", "drive"):
             return 404, "text/plain", "not found"
         # Another site could make a signed-in browser send this.
@@ -1021,6 +1021,8 @@ class Robot:
         if name == "dropmap":
             drop = self.saved_map(choice)
             return self.write_maps([m for m in self.maps if m is not drop])
+        if name in ("hide", "unhide"):
+            return self.hide_rooms(name, choice)
         if name == "unschedule":
             left = [entry for entry in self.schedules if entry["id"] != choice.get("id")]
             if len(left) == len(self.schedules):
@@ -1048,6 +1050,23 @@ class Robot:
             })
         self.keep()
 
+    def hide_rooms(self, name, choice):
+        """Leaves rooms out of the page, like a balcony seen through a window. The robot's map keeps them."""
+        here = {self.room_key(room["id"]): room["id"] for room in self.known_rooms()}
+        if name == "unhide":
+            self.hidden = [key for key in self.hidden if key not in here]
+        else:
+            ids, shown = choice.get("ids"), {number for key, number in here.items() if key not in self.hidden}
+            if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in shown for i in ids):
+                raise ValueError("unknown rooms")
+            if set(ids) == shown:
+                raise ValueError("one room has to stay")
+            if any(i in (entry["ids"] or []) for entry in self.schedules for i in ids):
+                raise ValueError("a schedule uses this room, remove that first")
+            self.hidden = [*self.hidden, *(self.room_key(i) for i in dict.fromkeys(ids))]
+        self.map_version += 1
+        self.save()
+
     def room_key(self, number):
         return f"{self.map.get('mapId')}:{number}"
 
@@ -1057,7 +1076,9 @@ class Robot:
             "rooms": [
                 {"id": room["id"], "name": self.names.get(self.room_key(room["id"])) or room_name(room.get("name")), "points": points(room.get("vertexs")), "power": room.get("windMode") or None}
                 for room in self.known_rooms()
+                if self.room_key(room["id"]) not in self.hidden
             ],
+            "hidden": [points(room.get("vertexs")) for room in self.known_rooms() if self.room_key(room["id"]) in self.hidden],
             # The list also holds the rectangle of the last zone cleaning. A virtual wall is two points, filled up with zeros.
             "blocked": [
                 {"id": a.get("id"), "wall": a["active"] == "line", "points": points(a.get("vertexs"))[: 2 if a["active"] == "line" else None]}
@@ -1977,6 +1998,23 @@ def demo():
         info, back = robot.command_for("undo", {})
         assert info == "30000" and [a["id"] for a in back["cmds"][0]["data"]["value"]] == [0, 4]
         assert [len(a["vertexs"]) for a in back["cmds"][0]["data"]["value"] if a["active"] == "line"] == [2]
+
+        # Hidden rooms are gone from the page only, also after a restart; a room in a schedule and the last one stay.
+        hide = lambda name, choice: robot.page("POST", f"/command/{name}", "same-origin", json.dumps(choice))  # noqa: E731
+        shown = lambda robot: [r["id"] for r in robot.floor_plan()["rooms"]]  # noqa: E731
+        kept_schedules, robot.schedules, version = robot.schedules, [{"ids": [4]}, {"ids": None}], robot.map_version
+        injected.clear()
+        assert hide("hide", {"ids": [6]})[0] == 200 and shown(robot) == [4, 5] and len(robot.floor_plan()["hidden"]) == 1
+        assert robot.map_version == version + 1 and not injected and len(robot.known_rooms()) == 3
+        for ids in ([4], [6], [99], [], None, ["5"], [[5]]):
+            assert hide("hide", {"ids": ids})[0] == 400, ids
+        robot.schedules = []
+        assert hide("hide", {"ids": [4, 5]})[0] == 400 and robot.hidden == ["3:6"]
+        again = Robot(robot.path)
+        assert again.hidden == ["3:6"]
+        robot.hidden.append("9:6")
+        assert hide("unhide", {})[0] == 200 and shown(robot) == [4, 5, 6] and robot.hidden == ["9:6"]
+        robot.hidden, robot.schedules = [], kept_schedules
 
         # Saved maps: five at most, offered to the robot for a while; a new map only on the dock and with the old one saved.
         before = robot.map, robot.walls, robot.full, robot.before, robot.maps, robot.mode, robot.refreshed, robot.walls_version
