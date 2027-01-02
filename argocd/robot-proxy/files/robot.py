@@ -31,7 +31,7 @@ STATE = "/data/state.json"
 PUSH_PORT = 8445
 PAGE_PORT = 8080
 # What the robot uploads here is relayed. Only its map backups are kept.
-UPLOAD_PORTS = 8446, 8447
+UPLOAD_PORT = 8447
 # The address the robot already reaches this proxy by; it refuses private ones.
 PUSH_ADDRESS = "203.0.113.10:443"
 PING, PONG, COMMAND, ACK = 0, 1, 3, 4
@@ -1572,7 +1572,7 @@ class Robot:
     def response(self, flow):
         if flow.client_conn.sockname[1] == PAGE_PORT:
             return
-        if flow.client_conn.sockname[1] in UPLOAD_PORTS:
+        if flow.client_conn.sockname[1] == UPLOAD_PORT:
             return self.learn_upload(flow)
         # Paths only: queries and bodies carry the robot's identifiers.
         path = flow.request.path.split("?")[0]
@@ -1828,7 +1828,7 @@ def demo():
 
         # What it uploads: only its size gets into the log.
         robot.response(SimpleNamespace(
-            client_conn=SimpleNamespace(sockname=("", UPLOAD_PORTS[0])),
+            client_conn=SimpleNamespace(sockname=("", UPLOAD_PORT)),
             request=SimpleNamespace(host="h", method="POST", path="/p?sn=SECRET", headers={}, raw_content=b"SECRET"),
             response=SimpleNamespace(status_code=200, headers={}, raw_content=None),
         ))
@@ -2091,7 +2091,7 @@ def demo():
 
         def uploaded(body):
             robot.response(SimpleNamespace(
-                client_conn=SimpleNamespace(sockname=("", UPLOAD_PORTS[0])),
+                client_conn=SimpleNamespace(sockname=("", UPLOAD_PORT)),
                 request=SimpleNamespace(host="h", method="POST", path=BACKUP_PATH, headers={"content-type": "multipart/form-data; boundary=B"}, raw_content=body),
                 response=SimpleNamespace(status_code=200, headers={}, raw_content=b"{}"),
             ))

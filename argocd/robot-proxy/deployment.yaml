@@ -27,13 +27,11 @@ spec:
         - --mode=reverse:https://mdm.openapi.360.cn@8444
         # Robot: the push channel, plain TCP; the addon sets the real server.
         - --mode=reverse:tcp://push.invalid:443@8445
-        # Robot: its logs, and its records, among them the map backups that the addon keeps.
-        - --mode=reverse:https://log3.jia.360.cn@8446
+        # Robot: its records, among them the map backups that the addon keeps.
         - --mode=reverse:https://upload.smart.360.cn@8447
         # Rest of the LAN (the vendor app): passed on without decrypting.
         - --mode=reverse:tcp://q.smart.360.cn:443@9443
         - --mode=reverse:tcp://mdm.openapi.360.cn:443@9444
-        - --mode=reverse:tcp://log3.jia.360.cn:443@9446
         - --mode=reverse:tcp://upload.smart.360.cn:443@9447
         # The control page; the addon answers every request itself, and this upstream doesn't exist.
         - --mode=reverse:http://page.invalid:80@8080
@@ -66,12 +64,8 @@ spec:
           name: app-api
         - containerPort: 9444
           name: app-lookup
-        - containerPort: 8446
-          name: robot-log
         - containerPort: 8447
           name: robot-record
-        - containerPort: 9446
-          name: app-log
         - containerPort: 9447
           name: app-record
         readinessProbe:
