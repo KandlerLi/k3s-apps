@@ -30,8 +30,8 @@ from cryptography.hazmat.primitives.padding import PKCS7
 STATE = "/data/state.json"
 PUSH_PORT = 8445
 PAGE_PORT = 8080
-# What the robot uploads here is relayed and kept for a look at it: in /tmp, so it is gone with the Pod, and never in the log.
-UPLOAD_PORTS, UPLOADS, UPLOADS_MAX = (8446, 8447), "/tmp/uploads", 24 << 20
+# What the robot uploads here is relayed. Only its map backups are kept.
+UPLOAD_PORTS = 8446, 8447
 # The address the robot already reaches this proxy by; it refuses private ones.
 PUSH_ADDRESS = "203.0.113.10:443"
 PING, PONG, COMMAND, ACK = 0, 1, 3, 4
@@ -486,7 +486,6 @@ class Robot:
             say("state: none yet")
         except (OSError, ValueError, KeyError) as e:
             say(f"state unreadable: {type(e).__name__}")
-        self.recorded_backups()
 
     def save(self):
         try:
@@ -502,14 +501,6 @@ class Robot:
 
     def maps_path(self):
         return os.path.join(os.path.dirname(self.path), "maps.json")
-
-    def recorded_backups(self):
-        """Backups among the recorded uploads, from before this kept them."""
-        for head in sorted(glob.glob(f"{UPLOADS}/*.json")):
-            with contextlib.suppress(OSError, ValueError, KeyError), open(head) as f, open(head[:-5] + ".sent", "rb") as sent:
-                upload = json.load(f)
-                if upload["path"].startswith(BACKUP_PATH):
-                    self.keep_backup({k.lower(): v for k, v in upload["request"]}["content-type"], sent.read())
 
     def keep_backup(self, kind, body):
         """Keeps the map that the robot uploads, so that it can be loaded again."""
@@ -1582,7 +1573,7 @@ class Robot:
         if flow.client_conn.sockname[1] == PAGE_PORT:
             return
         if flow.client_conn.sockname[1] in UPLOAD_PORTS:
-            return self.keep_upload(flow)
+            return self.learn_upload(flow)
         # Paths only: queries and bodies carry the robot's identifiers.
         path = flow.request.path.split("?")[0]
         say(f"{flow.request.method} {flow.request.host}{path} -> {flow.response.status_code}")
@@ -1607,25 +1598,11 @@ class Robot:
             self.outline_areas(flow.request.get_text(strict=False) or "", flow.response.get_text(strict=False) or "")
             self.choose_rooms(flow)
 
-    def keep_upload(self, flow):
-        request, answer = flow.request, flow.response
-        sent, got = request.raw_content or b"", answer.raw_content or b""
+    def learn_upload(self, flow):
+        request, sent = flow.request, flow.request.raw_content or b""
         if request.path.startswith(BACKUP_PATH):
             self.keep_backup(request.headers.get("content-type", ""), sent)
-        kept = "not kept"
-        try:
-            os.makedirs(UPLOADS, mode=0o700, exist_ok=True)
-            names = os.listdir(UPLOADS)
-            if sum(os.path.getsize(os.path.join(UPLOADS, name)) for name in names) + len(sent) + len(got) < UPLOADS_MAX:
-                head = {"at": int(time.time()), "host": request.host, "method": request.method, "path": request.path, "request": list(request.headers.items()), "status": answer.status_code, "response": list(answer.headers.items())}
-                stem = os.path.join(UPLOADS, f"{len(names):05}")
-                self.write(stem + ".json", head)
-                self.write_file(stem + ".sent", sent)
-                self.write_file(stem + ".got", got)
-                kept = "kept"
-        except OSError as e:
-            kept = type(e).__name__
-        say(f"upload: {request.host}, {len(sent)} bytes, answer {answer.status_code}, {kept}")
+        say(f"upload: {request.host}, {len(sent)} bytes, answer {flow.response.status_code}")
 
     def outline_areas(self, question, answer):
         try:
@@ -1849,19 +1826,13 @@ def demo():
     with tempfile.TemporaryDirectory() as d:
         robot, flow = Robot(d + "/state.json"), Flow()
 
-        # What it uploads: kept whole and out of the log, up to a limit.
-        global UPLOADS
-        UPLOADS = d + "/uploads"
-        headers = {"content-type": "x"}
-        for size in (5, UPLOADS_MAX):
-            robot.response(SimpleNamespace(
-                client_conn=SimpleNamespace(sockname=("", UPLOAD_PORTS[0])),
-                request=SimpleNamespace(host="h", method="POST", path="/p?sn=SECRET", headers=headers, raw_content=b"x" * size),
-                response=SimpleNamespace(status_code=200, headers=headers, raw_content=None),
-            ))
-        assert lines[-2:] == ["upload: h, 5 bytes, answer 200, kept", f"upload: h, {UPLOADS_MAX} bytes, answer 200, not kept"]
-        assert sorted(os.listdir(UPLOADS)) == ["00000.got", "00000.json", "00000.sent"]
-        del lines[-2:]
+        # What it uploads: only its size gets into the log.
+        robot.response(SimpleNamespace(
+            client_conn=SimpleNamespace(sockname=("", UPLOAD_PORTS[0])),
+            request=SimpleNamespace(host="h", method="POST", path="/p?sn=SECRET", headers={}, raw_content=b"SECRET"),
+            response=SimpleNamespace(status_code=200, headers={}, raw_content=None),
+        ))
+        assert lines.pop() == "upload: h, 6 bytes, answer 200"
 
         def relay(from_client, content):
             flow.messages.append(Message(from_client, content))
@@ -2146,10 +2117,6 @@ def demo():
         assert len(robot.maps) == MAPS_KEPT and [m["mapId"] for m in robot.maps].count(99) == 1 and robot.maps[0]["zones"] is None
         report(area=[])
         assert robot.maps[-1]["zones"] == zones
-        # A backup that was recorded before, without this file.
-        os.remove(robot.maps_path())
-        assert len(Robot(robot.path).maps) == MAPS_KEPT
-        robot.write_maps(robot.maps)
 
         last = robot.maps[-1]
         robot.mode = "pause"
