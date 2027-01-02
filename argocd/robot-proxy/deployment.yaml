@@ -27,7 +27,7 @@ spec:
         - --mode=reverse:https://mdm.openapi.360.cn@8444
         # Robot: the push channel, plain TCP; the addon sets the real server.
         - --mode=reverse:tcp://push.invalid:443@8445
-        # Robot: its logs and records, kept in /tmp for a look at them.
+        # Robot: its logs, and its records, among them the map backups that the addon keeps.
         - --mode=reverse:https://log3.jia.360.cn@8446
         - --mode=reverse:https://upload.smart.360.cn@8447
         # Rest of the LAN (the vendor app): passed on without decrypting.
