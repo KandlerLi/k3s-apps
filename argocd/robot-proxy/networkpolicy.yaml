@@ -1,4 +1,4 @@
-# In: only Traefik. Out: public DNS, HTTPS (the vendor cloud) and HTTP (its voice packages, checked by checksum) to the internet, and UDP to the robot alone for remote control (ADR 0043). Never the rest of the LAN or the cluster.
+# In: only Traefik. Out: public DNS, HTTPS (the vendor cloud) and HTTP (its voice packages, checked by checksum) to the internet, and one UDP port of the robot alone for remote control (ADR 0043). Never the rest of the LAN or the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -28,9 +28,10 @@ spec:
         - 10.0.0.0/8
         - 172.16.0.0/12
         - 192.168.0.0/16
-  # The robot picks the port, so all of them until it is known.
+  # The robot names this port for every session; robot.py logs it.
   - ports:
-    - protocol: UDP
+    - port: 8790
+      protocol: UDP
     to:
     - ipBlock:
         cidr: 192.168.178.24/32
