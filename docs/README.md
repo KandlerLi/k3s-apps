@@ -262,10 +262,10 @@ in `k3s-bootstrap`'s `argocd.tf`.
   package. The proxy checks the content, never unpacks it to disk, and keeps up to five in
   `/data`. So a voice with a real person's recordings stays out of this public repository;
   it has no backup, so keep the file.
-  What the robot uploads besides its cloud commands, to `log3.jia.360.cn` and
-  `upload.smart.360.cn`, passes through the proxy too. It keeps only the map backups and logs only
-  the size of the rest: the robot's own logs hold its command key, its session and its
-  movements. `ota3.jia.360.cn`, probably the firmware updates, is blocked in Blocky.
+  The records that the robot uploads to `upload.smart.360.cn` pass through the proxy too. It
+  keeps only the map backups and logs only the size of the rest. Blocky blocks
+  `log3.jia.360.cn`, where the robot uploads its own logs (they hold its command key, its session
+  and its movements), and `ota3.jia.360.cn`, probably the firmware updates.
 - `argocd/ingress/` (Argo CD, a small Helm chart: every route in
   `values.yaml`, rendered into Traefik routers and middlewares; the ACME
   credentials come from `templates/externalsecret.yaml`) -- moving `shared_ingress` to k3s, the last and
