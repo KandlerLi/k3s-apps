@@ -70,62 +70,63 @@ misconfigurations:
 # Fixed upstream, not yet in an image we can pin, checked unreachable (tracker #62). IDs match every image, hence the expiry.
 vulnerabilities:
   - id: CVE-2026-111497
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       Brotli decoder in nginx-unprivileged and stalwart: no nginx process
       maps libbrotli, and the stalwart binary doesn't link it (only libcurl
       depends on it).
   - id: CVE-2025-68121
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
-      Go crypto/tls in postgres:18-alpine's gosu (eurooffice), which only
-      drops privileges at container start and does no TLS.
+      Go crypto/tls in the gosu of postgres:18-alpine, postgres:19-alpine and
+      minecraft-server, which only drops privileges at container start and
+      does no TLS, and in mc-backup's rclone, which never runs (see below).
   - id: CVE-2026-41176
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-41179
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-49980
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-88018
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-88044
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-33186
     paths:
       - opt/rclone
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       rclone in mc-backup, which runs BACKUP_METHOD=tar and never calls rclone;
       the rclone method would only use lsf/copy/deletefile, never serve or rc.
   - id: CVE-2026-8763
     paths:
       - usr/share/mc-image-helper-*/lib/bcprov-jdk18on-*.jar
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       bcprov in minecraft-server's mc-image-helper, pulled in by oras-java-sdk
       and used only by install-oci-pack, which runs only for an OCI
@@ -133,36 +134,32 @@ vulnerabilities:
   - id: CVE-2022-36944
     paths:
       - usr/share/mc-image-helper-*/lib/scala-library-*.jar
-    expired_at: 2026-12-31
+    expired_at: 2027-02-28
     statement: >-
       scala-library in minecraft-server's mc-image-helper, used only by the
       schema/schemas subcommands; mc-image-helper does no Java
       deserialization, which the gadget chain needs.
-  - id: CVE-2026-44172
+  - id: CVE-2026-135736
     purls:
-      - pkg:deb/debian/libmariadb3
-      - pkg:deb/debian/mariadb-client
-      - pkg:deb/debian/mariadb-client-core
-      - pkg:deb/debian/mariadb-common
-    expired_at: 2026-12-31
+      - pkg:deb/debian/libavcodec61
+      - pkg:deb/debian/libavformat61
+      - pkg:deb/debian/libavutil59
+      - pkg:deb/debian/libswresample5
+    expired_at: 2027-02-28
     statement: >-
-      MariaDB client packages in paperless-ngx, which runs with
-      PAPERLESS_DBENGINE=postgresql; no process maps libmariadb.
-  - id: CVE-2026-49261
-    purls:
-      - pkg:deb/debian/libmariadb3
-      - pkg:deb/debian/mariadb-client
-      - pkg:deb/debian/mariadb-client-core
-      - pkg:deb/debian/mariadb-common
-    expired_at: 2026-12-31
-    statement: >-
-      MariaDB client packages in paperless-ngx, which runs with
-      PAPERLESS_DBENGINE=postgresql; no process maps libmariadb.
-  - id: CVE-2026-128138
+      FFmpeg libraries in paperless-ngx: the bug is in libavfilter's deband
+      filter, which the image doesn't contain.
+  - id: CVE-2024-49768
     paths:
-      - usr/local/lib/python3.*/site-packages/nltk-*.dist-info/METADATA
-    expired_at: 2026-12-31
+      - usr/local/lib/python3.*/site-packages/waitress-*.dist-info/METADATA
+    expired_at: 2027-02-28
     statement: >-
-      nltk in paperless-ngx, a llama-index-core dependency used only for
-      tokenizing and stopwords; the image has no Java, so the JVM/JAR
-      launcher path can't run.
+      waitress in speedtest-exporter: only with channel_request_lookahead
+      set, which is off by default and which the exporter doesn't set.
+  - id: CVE-2026-146371
+    purls:
+      - pkg:deb/debian/linux-libc-dev
+    expired_at: 2027-02-28
+    statement: >-
+      Kernel headers in nextcloud, no running code: containers use the
+      node's kernel.
